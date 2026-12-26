@@ -1,0 +1,22 @@
+# 本机数据与运行记录
+/.local/
+/runtime/
+*.log
+*.lnk
+.env
+.env.*
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+build/
+dist/
+*.egg-info/
+# 工作区
+.vscode/
+.idea/
+.workbuddy/
+Thumbs.db
+Desktop.ini

@@ -1,0 +1,38 @@
+# LoadGuard
+
+一个在 Windows 本机运行的负载监控与任务保护工具。后台渲染、编译或自动化测试让电脑变慢时，LoadGuard 会调低符合条件的后台进程优先级，负载稳定回落后恢复原设置。
+
+## 功能
+
+- 每 5 秒采集 CPU、显卡 3D、可用内存和系统提交量。面板展示最近 15 分钟的趋势与应用占用排行。
+- 识别当前账户的无界面测试、后台渲染、构建、压缩和离线转码任务。优先保护前台操作，常规降载不结束进程。
+- 托盘常驻，面板按需打开。运行无需 Agent 或云端服务，默认只写本机日志。
+- 支持对已安装的 UU 远程组件进行有限恢复。应急重启默认关闭，已经设置过的账户沿用原有选择。
+
+## 快速开始
+
+已在 Windows 11 x64 和 Python 3.12 上测试。桌面面板需要 Microsoft Edge WebView2 Runtime。请在项目根目录打开 PowerShell，使用已安装的 Python 3.12 执行以下命令。
+
+```powershell
+python -m pip install -r requirements.txt
+python -I -B scripts/负载监控.py start
+python -I -B scripts/负载监控.py dashboard
+```
+
+关闭面板后监控仍会运行。右键托盘可暂停自动降载、查看日志或恢复优先级并退出。启动命令只影响当前会话。若需要登录后自动启动，可在当前用户的启动文件夹中创建指向同一 Python 环境下 pythonw.exe 的快捷方式，参数使用 `-I -B "<项目绝对路径>\scripts\负载监控.py" run`。
+
+## 状态和测试
+
+```powershell
+python -I -B -X utf8 scripts/负载监控.py status
+python -B -X utf8 scripts/test_负载监控.py
+python -I -B scripts/负载监控.py stop
+```
+
+测试只对自身进程执行真实的调度调整，电源和远程服务操作通过模拟验证。
+
+## 运行边界
+
+自动降载可能让后台任务耗时更长。监控无法确认所有应用的保存状态，正常重启也可能丢失未保存的内容。完全死机时本机程序无法保证自救。详见[使用说明和保护条件](docs/usage.md)。
+
+`runtime/` 包含状态文件和轮转日志，`.local/` 用于本机配置及私有资料。两者均由 Git 忽略，请勿将这些内容发布到公共仓库。

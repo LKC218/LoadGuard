@@ -1,0 +1,2 @@
+pywin32==311
+pywebview==6.2.1
