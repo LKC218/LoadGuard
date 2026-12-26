@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128" fill="none">
+  <title>LoadGuard</title>
+  <defs>
+    <linearGradient id="case" x1="21" y1="2" x2="108" y2="127" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#283B69"/>
+      <stop offset=".53" stop-color="#131F45"/>
+      <stop offset="1" stop-color="#0A1029"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="64" y1="2" x2="64" y2="126" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#C2D9FF" stop-opacity=".62"/>
+      <stop offset=".6" stop-color="#8389D2" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#717FD1" stop-opacity=".3"/>
+    </linearGradient>
+    <linearGradient id="band" x1="81" y1="19" x2="44" y2="105" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#47F8D9"/>
+      <stop offset=".42" stop-color="#30BFFF"/>
+      <stop offset=".78" stop-color="#618AFF"/>
+      <stop offset="1" stop-color="#8465FE"/>
+    </linearGradient>
+    <linearGradient id="turn" x1="60" y1="107" x2="97" y2="66" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#755EFF"/>
+      <stop offset=".63" stop-color="#39AAFC"/>
+      <stop offset="1" stop-color="#2E71D6"/>
+    </linearGradient>
+    <linearGradient id="tip" x1="54" y1="70" x2="104" y2="53" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#73FFE3"/>
+      <stop offset="1" stop-color="#1EEACD"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="124" height="124" rx="33" fill="url(#case)" stroke="url(#rim)" stroke-width="1.5"/>
+  <path fill="url(#band)" d="M102 34 88 48 66 38q-2-1-4 0l-20 9v17q0 12 12 20l10 7-13 12.65L43 98Q24 85 24 64V39q0-4 4-6l32-14q4-2 8 0z"/>
+  <path fill="#3527b6" opacity=".4" d="M43 98 64 91 51 103.65Z"/>
+  <path fill="url(#turn)" d="M50.7 103.44 63.7 90.79 64 91 74 84q8-6 10-12L104 55v9q0 21-19 34l-17 12q-4 3-8 0z"/>
+  <path fill="url(#tip)" d="M54 72 70 55h34L84 72z"/>
+</svg>

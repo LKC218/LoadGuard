@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 32 32">
+  <title>LoadGuard</title>
+  <defs>
+    <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#57FFE4"/>
+      <stop offset="1" stop-color="#7794FF"/>
+    </linearGradient>
+  </defs>
+  <rect x=".5" y=".5" width="31" height="31" rx="8" fill="#131F45" stroke="#7488B6"/>
+  <path fill="url(#ink)" d="M26.6 8 23 12 16 9l-6 2.6V16q0 3.5 3 5.6l3 2 3-2q2.4-1.8 2.6-3.6H13l4-4h10v2q0 6-5.2 9.6L16 29l-5.8-3.4Q5 22 5 16V8L16 3z"/>
+  <path fill="#65FFEA" d="m13 18 4-4h10l-5.4 4z"/>
+</svg>
