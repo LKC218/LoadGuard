@@ -1,8 +1,9 @@
 <!doctype html>
-<html lang="zh-CN" data-mode="file"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>电脑负载与任务保护</title>
+<html lang="zh-CN" data-mode="file"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>LoadGuard · 电脑负载与任务保护</title>
+<link rel="icon" href="brand/compact.svg" type="image/svg+xml">
 <style>
-:root{color-scheme:light;--bg:#f4f6fc;--card-bg:#fff;--ink:#1c2639;--sub:#647086;--borderline:#e5e9f2;--soft:#edf1fa;--blue:#375eae;--chip:#dae6ff;--good:#107355;--warm:#9a5506;--bad:#b82f46;--purple:#7753b6;--aqua:#007c81;--gold:#ad591d;--round:20px;--rail:84px}
-:root[data-appearance=dark]{color-scheme:dark;--bg:#121720;--card-bg:#1c2330;--ink:#e3e9fa;--sub:#a6b3ca;--borderline:#303a4b;--soft:#273143;--blue:#a8c8ff;--chip:#2d4675;--good:#78e1ba;--warm:#ffc477;--bad:#ff94ab;--purple:#c5a5ff;--aqua:#62d6ce;--gold:#ffad7d}
+:root{color-scheme:light;--bg:#f2f5fc;--card-bg:#fff;--ink:#1c2639;--sub:#647086;--borderline:#e5e9f2;--soft:#edf1fa;--blue:#3457c9;--chip:#dfe8ff;--good:#107355;--warm:#9a5506;--bad:#b82f46;--purple:#6f52ce;--aqua:#007e82;--gold:#ad591d;--round:20px;--rail:84px}
+:root[data-appearance=dark]{color-scheme:dark;--bg:#101524;--card-bg:#1b2336;--ink:#e3e9fa;--sub:#a6b3ca;--borderline:#303a4b;--soft:#273143;--blue:#abc4ff;--chip:#2c4072;--good:#78e1ba;--warm:#ffc477;--bad:#ff94ab;--purple:#c5a5ff;--aqua:#62d6ce;--gold:#ffad7d}
 :root[data-mode=snapshot]{--bg:var(--background);--card-bg:var(--card);--ink:var(--foreground);--sub:var(--muted-foreground);--borderline:var(--border);--soft:var(--secondary);--blue:var(--chart-1);--good:var(--success);--warm:var(--warning);--bad:var(--destructive);--purple:var(--chart-4);--aqua:var(--chart-2);--gold:var(--chart-3);--chip:color-mix(in srgb,var(--blue) 16%,transparent);--round:var(--radius)}
 *{box-sizing:border-box}
 html,body{margin:0;font:14px/1.5 var(--font-sans,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif);color:var(--ink);font-variant-numeric:tabular-nums}
@@ -15,15 +16,29 @@ svg.ic{display:inline-block;vertical-align:middle;width:20px;height:20px;stroke:
 [hidden]{display:none!important}
 .flex,.between{display:flex;align-items:center;gap:9px}.between{justify-content:space-between}.wrap{flex-wrap:wrap}
 #layout{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);max-width:1440px;margin:auto}
-aside{position:sticky;top:0;align-self:start;display:flex;align-items:center;flex-direction:column;gap:26px;padding:22px 0 18px}
-#logo{display:grid;place-items:center;width:44px;height:44px;color:#fff;background:linear-gradient(135deg,#497edb,#4257b8);border-radius:16px;box-shadow:0 4px 12px #344fac1a}
-#logo .ic{width:28px;height:28px;stroke-width:2}
+aside{position:sticky;top:0;align-self:start;display:flex;align-items:center;flex-direction:column;gap:26px;padding:15px 0 18px}
+#brand{display:flex;align-items:center;gap:8px}
+#logo{display:block;width:42px;height:42px;filter:drop-shadow(0 3px 4px #14247324)}
+#wordmark{display:none;font:750 19px/1 "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.8px}
+#wordmark span{color:var(--blue)}
 nav{display:grid;gap:15px}nav button{display:grid;justify-items:center;gap:4px;font-size:12px;color:var(--sub);font-weight:520}
 nav .slot{width:58px;height:34px;display:grid;place-items:center;border-radius:30px}
 nav .ic{width:22px;height:22px}nav button:hover .slot{background:var(--soft)}nav button[aria-current=page] .slot{background:var(--chip);color:var(--blue)}nav button[aria-current=page]{color:var(--blue);font-weight:700}
+nav button[aria-current=page] .ic{stroke-width:2.1}
+@media(min-width:960px){
+:root:not([data-mode=snapshot]){--rail:170px}
+[data-mode]:not([data-mode=snapshot]) #wordmark{display:block}
+#logo{width:37px;height:37px}
+html:not([data-mode=snapshot]) aside{gap:21px;padding-top:17px}
+html:not([data-mode=snapshot]) nav{gap:7px;width:calc(100% - 26px)}
+html:not([data-mode=snapshot]) nav button{display:flex;align-items:center;gap:12px;border-radius:15px;padding:12px 13px;font-size:14px}
+html:not([data-mode=snapshot]) nav .slot{width:23px;height:23px;background:transparent}
+html:not([data-mode=snapshot]) nav button:hover{background:var(--soft)}
+html:not([data-mode=snapshot]) nav button[aria-current=page]{background:var(--chip)}
+}
 main{min-width:0;padding:14px 22px 15px 12px}
 header{min-height:42px;margin-bottom:11px}
-.tool{display:grid;place-items:center;border-radius:50%;width:36px;height:36px;color:var(--sub)}
+.tool{display:grid;place-items:center;border-radius:13px;width:35px;height:35px;color:var(--sub);background:var(--card-bg)}
 .tool:hover{background:var(--soft);color:var(--ink)}
 #statusline{display:flex;gap:7px;align-items:center;margin-right:6px;font-size:12px;color:var(--sub)}
 .signal{width:7px;height:7px;border-radius:50%;background:var(--good)}
@@ -35,7 +50,7 @@ header{min-height:42px;margin-bottom:11px}
 .stack{display:grid;gap:13px;min-width:0}.stack>*{min-width:0}
 .card{padding:17px 20px;border-radius:var(--round);background:var(--card-bg)}
 #banner{position:relative;overflow:hidden;display:flex;gap:16px;align-items:center;min-height:90px;padding:16px 20px;background:color-mix(in srgb,var(--health) 8%,var(--card-bg));border-radius:var(--round)}
-#banner .medal{display:grid;place-items:center;width:56px;height:56px;border-radius:20px;flex:none;background:color-mix(in srgb,var(--health) 13%,transparent);color:var(--health)}
+#banner .medal{display:grid;place-items:center;width:52px;height:52px;border-radius:18px;flex:none;background:color-mix(in srgb,var(--health) 12%,var(--card-bg));color:var(--health)}
 #banner .medal .ic{width:32px;height:32px;stroke-width:1.7}
 #banner h2{font-size:20px;line-height:1.5;letter-spacing:.2px;color:var(--health)}
 #action{font-size:13px;color:var(--ink);margin-top:3px}
@@ -47,11 +62,11 @@ header{min-height:42px;margin-bottom:11px}
 .metric:hover{background:color-mix(in srgb,var(--tone) 5%,var(--card-bg))}
 .metric[aria-pressed=true]{box-shadow:inset 0 0 0 1.7px var(--tone);background:color-mix(in srgb,var(--tone) 5%,var(--card-bg))}
 .mlabel{display:flex;align-items:center;gap:8px;color:var(--sub);font-size:13px;font-weight:560}
-.mlabel .ic{color:var(--tone);width:19px;height:19px}
-.mvalue{display:flex;align-items:baseline;gap:4px;line-height:1.15;margin-top:9px}
+.mlabel .ic{color:var(--tone);width:28px;height:28px;background:color-mix(in srgb,var(--tone) 10%,transparent);padding:4px;border-radius:9px}
+.mvalue{display:flex;align-items:baseline;gap:4px;line-height:1.15;margin-top:7px}
 .metric b{font-size:clamp(24px,3.2vw,31px);font-weight:640;letter-spacing:-.8px}
 .metric em{font-size:13px;font-style:normal;color:var(--sub)}
-.spark{height:26px;width:100%;display:block;margin-top:9px}
+.spark{height:26px;width:100%;display:block;margin-top:6px}
 #plot{height:154px;position:relative;margin:7px 0 0;touch-action:pan-y}
 #chart{display:block;width:100%;height:154px;overflow:visible}
 #tip{position:absolute;top:3px;font-size:12px;padding:4px 9px;border-radius:8px;pointer-events:none;color:var(--bg);background:var(--ink)}
@@ -80,7 +95,7 @@ header{min-height:42px;margin-bottom:11px}
 .rule p{color:var(--sub);margin-top:4px;line-height:1.7;font-size:13px}
 #activity .item,#log .item{padding:10px 0}#log .info small{font-size:13px;line-height:1.65}
 #summaryProjects .item{padding-top:10px;padding-bottom:9px}#summaryProjects .item:last-child{padding-bottom:0}
-[data-mode=snapshot] main{padding:0}[data-mode=snapshot] #layout{grid-template-columns:1fr}[data-mode=snapshot] #logo,[data-mode=snapshot] #tools{display:none}
+[data-mode=snapshot] main{padding:0}[data-mode=snapshot] #layout{grid-template-columns:1fr}[data-mode=snapshot] #brand,[data-mode=snapshot] #tools{display:none}
 [data-mode=snapshot] aside{position:static;display:block;padding:0 0 10px}
 [data-mode=snapshot] .card{border:1px solid var(--borderline)}
 [data-mode=snapshot] .metric:not([aria-pressed=true]){box-shadow:inset 0 0 0 1px var(--borderline)}
@@ -91,7 +106,7 @@ header{min-height:42px;margin-bottom:11px}
 [data-mode=snapshot] header{display:none}
 @media(max-width:850px){:root{--rail:72px}.card{padding:16px}main{padding:14px 16px 20px 7px}.metric{padding:12px}.stack{gap:11px}#metrics{gap:9px}#guard{min-width:140px;padding-left:14px}.charthead{gap:8px}#banner{padding:14px 16px;gap:12px}}
 @media(max-width:680px){
-#layout{display:block}aside{position:static;padding:10px 12px 0;display:block}#logo{display:none}nav{display:flex;gap:4px;justify-content:space-evenly}nav button{flex:1;gap:3px}nav .slot{height:31px;width:53px}main{padding:12px}header{margin-bottom:8px}h1{font-size:19px}
+#layout{display:block}aside{position:static;padding:12px 12px 0;flex-direction:row;gap:10px}#logo{width:34px;height:34px}nav{display:flex;flex:1;gap:4px;justify-content:space-evenly}nav button{flex:1;gap:3px}nav .slot{height:31px;width:53px}main{padding:12px}header{margin-bottom:8px}h1{font-size:19px}
 #metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.spark{margin:0;position:absolute;right:10px;bottom:13px;width:32%;height:21px}
 .metric b{font-size:22px}.mvalue{margin-top:6px}.metric em{font-size:11px}
 #banner{display:grid;grid-template-columns:auto 1fr;gap:8px 12px}#banner h2{font-size:17px}#banner .medal{width:44px;height:44px;border-radius:15px}#banner .medal .ic{width:26px;height:26px}#action{font-size:12px}
@@ -99,18 +114,47 @@ header{min-height:42px;margin-bottom:11px}
 #guard div{font-size:11px;gap:4px}
 .card{padding:13px 14px}#chartbar{flex-wrap:wrap;gap:6px}.seg button{padding:4px 10px}
 .charthead{gap:6px}.item{gap:8px}.meter{display:none}.usage{min-width:56px;font-size:13px}.info{font-size:13px}.info small{font-size:11px}
-.legend{display:none}#statusline{font-size:11px;margin-right:0}#tools{gap:2px}.tool{width:31px;height:31px}
+.legend{display:none}#statusline{font-size:11px;margin-right:0}#tools{gap:5px}.tool{width:31px;height:31px}
 [data-mode=snapshot] nav button{justify-content:center;padding:6px 4px;gap:3px}
 [data-mode=snapshot] nav .slot{width:19px;height:19px}
 [data-mode=snapshot] nav .ic{width:17px;height:17px}
 [data-mode=snapshot] #action{line-height:1.6}
 }
 @media(max-width:390px){.spark{display:none}.metric{padding:10px 12px}.metric b{font-size:23px}.metric em{font-size:12px}.mlabel{font-size:12px}.item .tile{width:31px;height:31px}.tool{width:28px}.tag{font-size:11px;padding:3px 7px}}
+#modeGroup{display:flex;align-items:center;gap:14px}
+#modeSwitch{background:var(--soft);border:1px solid var(--borderline)}
+#modeSwitch button{display:inline-flex;gap:6px;align-items:center;padding:5px 13px}
+#modeSwitch .ic{width:17px;height:17px;stroke-width:2}
+#modeSwitch [aria-pressed=true]{background:var(--chip);box-shadow:none}
+#modeSwitch button:disabled{cursor:default}
+#modeHint{font-size:12px;color:var(--blue)}
+#modeHint:empty{display:none}
+#scheduleNote{margin:10px 0}
+#safeCount,#protectedNow .tag,.protected{background:color-mix(in srgb,var(--good) 11%,transparent);color:var(--good)}
+#fixed{margin:12px 0 16px;border-radius:14px;background:var(--soft);padding:11px 14px}
+#fixed summary{display:flex;gap:7px;align-items:center;list-style:none;color:var(--blue);cursor:pointer;font-size:13px;font-weight:600}
+#fixed summary::-webkit-details-marker{display:none}
+#fixed summary .ic{width:15px;height:15px;stroke-width:2.3}
+#fixed[open] summary .ic{transform:rotate(90deg)}
+#programs>div{display:grid;grid-template-columns:116px minmax(0,1fr);gap:10px;margin-top:10px;font-size:12px}
+#programs small,#customItems span,#protectedNow span{overflow-wrap:anywhere;white-space:normal}
+#customItems,#protectedNow{display:flex;gap:7px;flex-wrap:wrap}
+#newEntry{margin:10px 0;display:flex;gap:8px}
+#exe{flex:1;min-width:0;padding:9px 14px;border:1px solid var(--borderline);border-radius:22px;background:var(--bg);color:var(--ink);font:inherit;font-size:13px}
+#exe:focus{outline:2px solid var(--blue)}
+#customItems button{padding:1px 2px 1px 7px;color:var(--sub)}
+#customItems .ic{width:15px;height:15px;stroke-width:2.5}
+#scheduleMessage{display:block;color:var(--warm);margin-top:5px}
+@media(max-width:850px){#modeSwitch button{padding:5px 10px}#modeSwitch .ic{display:none}#modeGroup{gap:8px}}
+@media(max-width:680px){header{flex-wrap:wrap;gap:6px}#modeGroup{display:contents}#modeSwitch{order:3;width:100%}#modeSwitch button{flex:1;justify-content:center}#modeSwitch .ic{display:block}#modeHint{order:4}#programs>div{grid-template-columns:1fr;gap:1px}}
+@media(max-width:350px){#modeSwitch .ic{display:none}nav .slot{width:42px}#logo{width:27px;height:27px}}
 </style></head>
 <body><div id="layout">
-<aside><div id="logo" data-icon="pulse"></div><nav id="nav" aria-label="主导航"></nav></aside>
+<aside><div id="brand"><img id="logo" src="brand/loadguard.svg" width="42" height="42" alt="LoadGuard"><span id="wordmark" aria-hidden="true">Load<span>Guard</span></span></div><nav id="nav" aria-label="主导航"></nav></aside>
 <main>
-<header class="between"><h1 id="title">概览</h1><div id="tools" class="flex">
+<header class="between"><div id="modeGroup"><h1 id="title">概览</h1>
+<div id="modeSwitch" class="seg" role="group" aria-label="调度模式"><button><span data-icon="sun"></span>日常</button><button><span data-icon="render"></span>渲染</button><button><span data-icon="unattended"></span>无人值守</button></div>
+<span id="modeHint" role="status"></span></div><div id="tools" class="flex">
 <div id="statusline"><i class="signal"></i><span id="time">连接中</span></div>
 <button class="tool" id="refresh" title="立即刷新" aria-label="立即刷新" data-icon="refresh"></button>
 <button class="tool" id="theme" title="切换明暗主题" aria-label="切换明暗主题" data-icon="moon"></button>
@@ -136,7 +180,7 @@ header{min-height:42px;margin-bottom:11px}
 <div class="between wrap"><div class="flex"><h2>应用占用</h2><span id="appStatus" class="tag"></span></div>
 <div id="appSort" class="seg" aria-label="应用排序"><button>显卡</button><button>CPU</button><button>内存</button></div></div>
 <div class="list rows" id="appList"></div>
-<p class="notes" style="margin-top:16px">显示当前账户占用前八的应用和正在降载的应用。同名进程合并统计，内存可能包含共享页。</p>
+<p class="notes" style="margin-top:16px">显示当前账户占用前八、受保护和正在降载的应用。同名进程合并统计，内存可能包含共享页。</p>
 </div>
 <div class="card"><div class="between"><h2>自动降载</h2><span class="tag" id="autoState"></span></div>
 <p class="notes" style="margin-top:9px" id="autoTip"></p></div>
@@ -148,12 +192,21 @@ header{min-height:42px;margin-bottom:11px}
 </section>
 <section id="events" class="stack" hidden><div class="card"><div class="between wrap"><h2>本机记录</h2><div class="seg" id="filters"><button>全部</button><button>异常</button><button>恢复</button></div></div><div id="log" class="list rows"></div></div></section>
 <section id="rules" class="stack" hidden>
+<div class="card" id="scheduleCard">
+<div class="between wrap"><div class="flex"><h2>渲染白名单</h2><span class="tag" id="safeCount"></span></div><small>所有模式生效</small></div>
+<p id="scheduleNote" class="notes"></p>
+<div id="protectedNow"></div>
+<details id="fixed"><summary><span data-icon="right"></span>内置保护 · 查看进程名</summary><div id="programs"></div></details>
+<div class="between wrap"><strong>自定义保护</strong><small id="customCount"></small></div>
+<form id="newEntry"><input id="exe" autocomplete="off" spellcheck="false" maxlength="95" placeholder="输入进程名，例如 render.exe" aria-label="添加受保护的进程名"><button type="submit" class="fill">添加</button></form>
+<div id="customItems"></div><small id="scheduleMessage" role="status"></small>
+</div>
 <div class="card"><div class="between"><h2>救援状态</h2><span class="tag">静默运行</span></div><div id="guardList" class="list rows"></div></div>
 <div class="card"><h2>如何保护任务</h2>
-<div class="rule"><span class="count">1</span><div><strong>优先保障操作</strong><p>持续高负载 15 秒后，优先给后台测试和高占用的批处理任务降载。负载稳定回落 60 秒后恢复。</p></div></div>
+<div class="rule"><span class="count">1</span><div><strong>优先保障操作</strong><p>日常模式在 CPU 达到 85% 或显卡达到 90% 时考虑降载。渲染模式提前至 70% 或 80%。无人值守只在可用内存 ≤ 2 GB 或提交量 ≥ 92% 时介入。超限持续 15 秒才降载，稳定回落 60 秒后恢复。</p></div></div>
 <div class="rule"><span class="count">2</span><div><strong>限制新增测试的资源</strong><p>保护期间严重压力持续 30 秒，新测试的渲染进程共用约四分之一逻辑核。现有测试继续运行。</p></div></div>
 <div class="rule"><span class="count">3</span><div><strong>优先恢复 UU 远程</strong><p>服务停止或远控进程缺失持续一分钟，尝试启动缺失的组件。运行中的客户端不会被强行关闭。服务运行不代表网络一定畅通。</p></div></div>
-<div class="rule"><span class="count">4</span><div><strong>最后才申请正常重启</strong><p>可用内存低于 1 GB 且提交量超过 95%，桌面失去响应，降载和 UU 恢复都无效。以上条件须同时持续至少 5 分钟。</p><p>检测到操作、作业、未核实窗口或采样中断都会拦截。再观察 60 秒并复核，24 小时最多申请一次正常重启。程序可能阻止重启，未保存的内容仍有丢失风险。</p><p>右键托盘图标可停用应急重启。此页只读，不提供重启按钮。</p></div></div>
+<div class="rule"><span class="count">4</span><div><strong>最后才申请正常重启</strong><p>可用内存低于 1 GB 且提交量超过 95%，桌面失去响应，降载和 UU 恢复都无效。以上条件须同时持续至少 5 分钟。</p><p>检测到操作、作业、未核实窗口或采样中断都会拦截。再观察 60 秒并复核，24 小时最多申请一次正常重启。程序可能阻止重启，未保存的内容仍有丢失风险。</p><p>右键托盘图标可停用应急重启。调度模式和白名单不会更改重启授权。</p></div></div>
 </div></section>
 </main></div><script>
 
@@ -161,26 +214,38 @@ header{min-height:42px;margin-bottom:11px}
 const initial=null;
 const root=document.documentElement, mode=root.dataset.mode, snapshot=mode==='snapshot';
 const $=id=>document.getElementById(id);
+// 24 单位网格，轮廓、浅色面和实色细节分层，随当前主题着色。
 const icons={
- pulse:'M2 13h5l3-9 4 16 3-10 2 3h3',
- home:'M4 3h5q1 0 1 1v6H3V4q0-1 1-1Zm10 0h6q1 0 1 1v6h-7ZM3 14h7v7H4q-1 0-1-1Zm11 0h7v6q0 1-1 1h-6Z',
- projects:'M3 7v11a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7L9 3H5a2 2 0 0 0-2 2Zm0 2h18',
- events:'M3 5v5h5M3 10a9 9 0 1 1 1 7m8-10v5l3 2',
- shield:'M12 2 3.5 5.5v6C4 17 7.5 20 12 22c4.5-2 8-5 8.5-10.5v-6ZM8.5 12l2.3 2.3 4.8-5',
- warn:'M10.3 4a2 2 0 0 1 3.4 0l8.1 14a2 2 0 0 1-1.7 3H3.9a2 2 0 0 1-1.7-3ZM12 9v5m0 3v.1',
- desktop:'M4 3h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2M12 17v4m-4 0h8',
- refresh:'M20 4v6h-6m6 0a8.5 8.5 0 1 0-.8 6',
- moon:'M21 13a9 9 0 0 1-10-10 9 9 0 1 0 10 10Z',
- sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4M17.6 17.6 19 19M5 19l1.4-1.4M17.6 6.4 19 5',
- right:'M9 6l6 6-6 6',
- cpu:'M7 5h10q2 0 2 2v10q0 2-2 2H7q-2 0-2-2V7q0-2 2-2ZM9 9h6v6H9ZM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3',
- gpu:'m12 2 9 5v10l-9 5-9-5V7Zm-9 5 9 5 9-5m-9 5v10M7.5 4.5l9 5',
- ram:'M4 5h16q2 0 2 2v9H2V7q0-2 2-2M6 9v3m4-3v3m4-3v3m4-3v3M5 16v3h14v-3m-7 0v3',
- commit:'m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5',
- clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
- play:'M6 4v16l14-8Z',stop:'M5 5h14v14H5Z'
+ home:['M3 13a9 9 0 1 1 18 0v3a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zM12 14l4-5M6.5 12H7M9 8l.3.4','M3 13a9 9 0 0 1 18 0v3a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z','M14.2 14a2.2 2.2 0 1 1-4.4 0 2.2 2.2 0 1 1 4.4 0'],
+ apps:['M5 3h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5q0-2 2-2Zm11 11h3q2 0 2 2v3q0 2-2 2h-3q-2 0-2-2v-3q0-2 2-2ZM5 14h3q2 0 2 2v3q0 2-2 2H5q-2 0-2-2v-3q0-2 2-2Z','M3 3h7v7H3zm11 11h7v7h-7z','M16 2.8q1.5-1.5 3 0l2.2 2.2q1.5 1.5 0 3L19 10.2q-1.5 1.5-3 0L13.8 8q-1.5-1.5 0-3Z'],
+ projects:['M3 11V6q0-2.5 2.5-2.5H9l3 3h6q2 0 2 2V10M3 10h17q2 0 1.7 2l-1.2 6Q20 20 18 20H5q-2 0-2-2Z','M3 10h19l-2 10H3Z','M13 13h5l-1.5 2h-5Z'],
+ events:['M3 5v5h5M3.4 10A9 9 0 1 1 4 16M12 7v5l3.5 2','M12 3a9 9 0 0 1 7.8 13.5L12 12Z','M13.6 12a1.6 1.6 0 1 1-3.2 0 1.6 1.6 0 1 1 3.2 0'],
+ shield:['M12 2 21 6v5q0 5.2-5 8.4L12 22l-4-2.6Q3 16.2 3 11V6ZM8 11.9l2.7 2.7L16.5 9','M12 2 21 6v5q0 5.2-5 8.4L12 22l-4-2.6Q3 16.2 3 11V6Z'],
+ pulse:['M2 12h5l3-8 4 16 3-8h5','M2 12h5l3-8 4 16 3-8h5l-10 10Z'],
+ warn:['M10 4.5q2-3.5 4 0L21.5 17q1.8 3.5-2.1 3.5H4.6Q.7 20.5 2.5 17ZM12 9v4.4','M12 2 23 20H1Z','M13.2 17a1.2 1.2 0 1 1-2.4 0 1.2 1.2 0 1 1 2.4 0'],
+ desktop:['M5 4h14a3 3 0 0 1 3 3v7q0 3-3 3H5q-3 0-3-3V7q0-3 3-3ZM12 17v4m-4 0h8','M2 12h20v3q0 2-3 2H5q-3 0-3-2Z','M10.5 13.4h3V15h-3Z'],
+ window:['M5 4h14q2.5 0 2.5 2.5v11Q21.5 20 19 20H5q-2.5 0-2.5-2.5v-11Q2.5 4 5 4ZM3 9h18','M3 9h18v9q0 2-2 2H5q-2 0-2-2Z','M5 5.8h1.5v1.5H5zm3 0h1.5v1.5H8Z'],
+ refresh:['M20.4 9A8.8 8.8 0 0 0 5 6.7M3.6 15A8.8 8.8 0 0 0 19 17.3M20.5 4v5h-5M3.5 20v-5h5','M15.5 9l5-5v5ZM3.5 15h5l-5 5Z'],
+ moon:['M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z','M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z','M17 2q.6 4.2 4.8 4.8Q17.6 7.4 17 11.6q-.6-4.2-4.8-4.8Q16.4 6.2 17 2Z'],
+ sun:['M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4M17.6 17.6 19 19M5 19l1.4-1.4M17.6 6.4 19 5','M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0'],
+ render:['m12 2 9 5v10l-9 5-9-5V7Zm-9 5 9 5 9-5m-9 5v10','M3 7l9 5v10l-9-5Z','M12 12l9-5v10l-9 5Z'],
+ unattended:['M12 12C8 5 2 5 2 12s6 7 10 0 10-7 10 0-6 7-10 0Z','M12 12C8 5 2 5 2 12s6 7 10 0Z'],
+ right:['M9 5.5l6.5 6.5L9 18.5'],
+ close:['m6 6 12 12M6 18 18 6'],
+ cpu:['M8 5h8q3 0 3 3v8q0 3-3 3H8q-3 0-3-3V8q0-3 3-3ZM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3','M5 5h14v14H5Z','M10 9h4q1 0 1 1v4q0 1-1 1h-4q-1 0-1-1v-4q0-1 1-1Z'],
+ gpu:['M2 4v14m0-12h17q3 0 3 3v6q0 2-2 2H2M7 17v2h8v-2m.5-7h3m-3 3h2','M2 6h17q3 0 3 3v6q0 2-2 2H2Z','M13 11.5a4 4 0 1 1-8 0 4 4 0 1 1 8 0m-2.5 0a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0'],
+ ram:['M4 5h16q2 0 2 2v9H2V7q0-2 2-2ZM5 16v3h14v-3m-7 0v3','M2 5h20v11H2Z','M5 8h3v5H5zm5.5 0h3v5h-3zM16 8h3v5h-3Z'],
+ commit:['m12 2 10 5-10 5L2 7Zm-10 10 10 5 10-5M2 17l10 5 10-5','M12 2 22 7 12 12 2 7Z'],
+ clock:['M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2','M12 3a9 9 0 0 1 7.8 13.5L12 12Z'],
+ play:['M6 5q0-2 2-1l12 7q1.7 1 0 2L8 20q-2 1-2-1Z','M6 3 21 12 6 21Z'],
+ stop:['M8 5h8q3 0 3 3v8q0 3-3 3H8q-3 0-3-3V8q0-3 3-3Z','M5 5h14v14H5Z']
 };
-function icon(name){return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="'+icons[name]+'"/></svg>'}
+function icon(name){
+ const [line,tint,solid]=icons[name];
+ return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">'+
+  (tint?'<path fill="currentColor" stroke="none" opacity=".16" d="'+tint+'"/>':'')+
+  '<path d="'+line+'"/>'+(solid?'<path fill="currentColor" stroke="none" d="'+solid+'"/>':'')+'</svg>';
+}
 function put(el,s){if(el.textContent!==s)el.textContent=s}
 function label(id,s){put($(id),s)}
 function markup(id,s){const el=$(id);if(el.lastHtml!==s){el.innerHTML=s;el.lastHtml=s}}
@@ -214,6 +279,67 @@ document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.datase
 theme(prefers.matches);
 prefers.onchange=e=>theme(e.matches);
 $('theme').onclick=()=>theme(root.dataset.appearance!=='dark');
+const schedules=['日常','渲染','无人值守'];
+const tips=['优先保持前台操作流畅。','优先给渲染让出资源，较早调低其他后台任务的优先级。','允许持续满载，仅在内存接近极限时降载。'];
+const desktop=mode==='desktop';
+let waiting=null,writing=false,feedback='';
+const choice=()=>waiting?.mode||current.调度模式||'日常';
+const additions=()=>waiting?.extra||current.自定义白名单||[];
+function scheduleControls(){
+ const ix=schedules.indexOf(choice());
+ const managed=desktop&&Boolean(current.调度模式)&&!bad;
+ press('modeSwitch',ix);
+ Array.from($('modeSwitch').children).forEach((button,i)=>{
+  button.disabled=!managed||writing||!!waiting;
+  button.title=tips[i]+(desktop?'':' 请在桌面面板修改设置。');
+ });
+ label('modeHint',writing?'保存中':waiting?'等待生效':'');
+ if(page!=='rules')return;
+ label('scheduleNote',tips[ix]+' 白名单进程继续统计和预警，不调低优先级、不限核。');
+ label('safeCount',bad?'待核实':(current.白名单保护进程数||0)+' 个进程受保护');
+ const active=(current.应用排行||[]).filter(p=>p.受保护);
+ markup('protectedNow',active.map(p=>tag(p.名称+' × '+p.受保护)).join(''));
+ markup('programs',Object.entries(current.内置白名单||{}).map(([app,names])=>
+  '<div><strong>'+esc(app)+'</strong><small>'+esc(names.join(' · '))+'</small></div>').join(''));
+ const names=additions();
+ label('customCount',names.length+' / 32');
+ $('newEntry').hidden=!desktop;
+ $('exe').disabled=$('newEntry').querySelector('button').disabled=!managed||writing||!!waiting;
+ markup('customItems',names.map((n,i)=>'<span class="tag">'+esc(n)+(desktop?
+  '<button data-index="'+i+'" aria-label="移除第 '+(i+1)+' 个自定义进程" '+(!managed||writing||waiting?'disabled':'')+'>'+icon('close')+'</button>':'')+'</span>').join(''));
+ label('scheduleMessage',feedback||(!desktop?'浏览器和快照只读，请在桌面面板修改。':waiting?'已保存，下一次采样生效。':''));
+}
+async function saveSchedule(name,extra){
+ if(!desktop||bad||writing||waiting||!current.调度模式)return;
+ writing=true;feedback='';scheduleControls();
+ try{
+  const result=await window.pywebview.api.save_schedule(name,extra);
+  if(!result.saved)throw new Error(result.error||'未能保存');
+  waiting=result.saved;
+  $('exe').value='';
+ }catch(err){
+  feedback=err.message||'未能保存设置';
+  if(page!=='rules')navigate('rules');
+ }finally{writing=false;scheduleControls()}
+}
+Array.from($('modeSwitch').children).forEach((button,i)=>button.onclick=()=>{
+ if(schedules[i]!==choice())saveSchedule(schedules[i],additions());
+});
+$('newEntry').onsubmit=e=>{
+ e.preventDefault();
+ const name=$('exe').value.trim().toLowerCase();
+ const builtin=Object.values(current.内置白名单||{}).flat();
+ if(!name||builtin.includes(name)||additions().includes(name)){
+  feedback=name?'该进程已受保护。':'请填写完整进程名。';
+  scheduleControls();return;
+ }
+ saveSchedule(choice(),[...additions(),name]);
+};
+$('customItems').onclick=e=>{
+ const button=e.target.closest('button[data-index]');
+ if(button)saveSchedule(choice(),additions().filter((_,i)=>i!==Number(button.dataset.index)));
+};
+
 function navigate(id){
  page=id;
  for(const key in pages){
@@ -227,7 +353,7 @@ function navigate(id){
 for(const id in pages){
  const button=document.createElement('button');
  button.id='go-'+id;
- button.innerHTML='<span class="slot">'+icon(id==='rules'?'shield':id==='apps'?'desktop':id)+'</span>'+pages[id];
+ button.innerHTML='<span class="slot">'+icon(id==='rules'?'shield':id)+'</span>'+pages[id];
  button.onclick=()=>navigate(id);
  $('nav').append(button);
 }
@@ -308,7 +434,8 @@ function draw(){
  const width=plot.clientWidth;
  if(!width)return;
  lastWidth=width; hideTip();
- const [,name,unit,,tone,limit]=metrics[selected];
+ const [,name,unit,,tone,baseLimit]=metrics[selected];
+ const limit=current.调度模式==='无人值守'?[null,null,2,92][selected]:current.调度模式==='渲染'?[70,80,3,85][selected]:baseLimit;
  const end=historyRows.at(-1)?.[0],span=minutes*60000,begin=end-span;
  const rows=historyRows.filter(r=>r[0]>=begin);
  const top=scale(selected,rows),left=40,right=width-22,base=128;
@@ -319,7 +446,7 @@ function draw(){
  const suffix=selected===2?' GB':'%';
  label('chartTitle',name+' 趋势');
  label('range',selected===2?'GB':'');
- markup('rule','<i class="dash"></i>降载线 '+limit+suffix);
+ markup('rule',limit==null?'仅监测': '<i class="dash"></i>降载线 '+limit+suffix);
  chart.style.setProperty('--tone','var(--'+tone+')');
  chart.setAttribute('aria-label',name+' 最近 '+minutes+' 分钟，当前 '+fmt(current[metrics[selected][0]],selected)+unit);
  let grid='';
@@ -333,7 +460,7 @@ function draw(){
    const t=begin+span*i/ticks;
    grid+='<text text-anchor="middle" x="'+x(t)+'" y="149">'+hhmm(t)+'</text>';
   }
-  grid+='<path d="M'+left+' '+y(limit)+'H'+right+'" stroke="var(--warm)" opacity=".68" stroke-dasharray="5 5"/>';
+  if(limit!=null)grid+='<path d="M'+left+' '+y(limit)+'H'+right+'" stroke="var(--warm)" opacity=".68" stroke-dasharray="5 5"/>';
  }
  markup('grid',grid);
  $('area').setAttribute('d',d.area);$('curve').setAttribute('d',d.line);
@@ -372,8 +499,8 @@ function usage(p,idx,mini,project){
  let text=project?p.实例+' 个实例 · '+(p.实例>1?'最长 ':'')+duration(p.最长秒数):
   p.进程数+' 个进程'+(p.类型?' · 含'+p.类型:'');
  if(!mini)text+=' · '+detail.filter((_,i)=>i!==idx).join(' · ');
- const status=p.已降载?tag(p.已降载+' 个已降载'):p.前台?tag('前台'):'';
- const symbol=project?'gpu':p.类型?'cpu':'desktop';
+ const status=p.已降载?tag(p.已降载+' 个已降载'):p.受保护?'<span class="tag protected">已保护</span>':p.前台?tag('前台'):'';
+ const symbol=project?'projects':p.受保护?'shield':p.类型?'cpu':'window';
  const color=project?(name.length%2?'aqua':'purple'):['purple','blue','aqua'][idx];
  return row(symbol,color,name,text,status+bar+'<span class="usage"><small>'+unit+'</small> '+value+'</span>');
 }
@@ -391,7 +518,7 @@ function projects(){
 function applications(mini){
  const s=current,idx=mini?[1,0,2,2][selected]:appSort;
  const list=ranked(s.应用排行||[],idx);
- const items=list.filter((a,i)=>mini?i<2:i<8||a.已降载).map(a=>usage(a,idx,mini,false)).join('');
+ const items=list.filter((a,i)=>mini?i<2:i<8||a.已降载||a.受保护).map(a=>usage(a,idx,mini,false)).join('');
  const count=num(s.已采样进程数)?s.已采样进程数+' 个进程':'待核实';
  label(mini?'total':'appStatus',count);
  markup(mini?'miniList':'appList',items||empty(bad?'等待读取应用数据':'暂无应用数据'));
@@ -400,7 +527,7 @@ function applications(mini){
   return;
  }
  label('autoState',bad||s.自动降载==null?'待核实':!s.自动降载?'已暂停':!s.前台已核实?'等待前台确认':s.调度应用数?s.调度应用数+' 类应用已降载':'已开启');
- label('autoTip','高负载时优先调整后台自动化测试、渲染、编译、压缩和离线转码。前台应用、UU 和系统服务保持原优先级。可右键托盘图标暂停或恢复自动降载。');
+ label('autoTip','高负载时优先调整后台自动化测试、编译、压缩和离线转码。前台应用、UU 和系统服务保持原优先级。可右键托盘图标暂停或恢复自动降载。');
 }
 function log(){
  const events=(current.告警历史||[]).filter(([,level])=>!filterBy||(level==='正常')===(filterBy===2));
@@ -441,11 +568,16 @@ function banner(){
   title='恢复优先级中';message='部分进程尚未恢复，正在重试。';tone='warm';
  }else if(active){
   const adjusted=s.已调低CPU优先级进程数+s.已调低GPU优先级进程数;
-  title=adjusted?'正在降载':'高负载保护中';tone='warm';
+  title=adjusted?'正在降载':s.白名单保护进程数?'渲染保护中':'高负载保护中';tone='warm';
   message=s.恢复观察秒数?'负载已回落，稳定 '+Math.max(0,60-s.恢复观察秒数)+' 秒后恢复优先级。':
     (high?high+' 超限，':'')+(s.已限制渲染进程?'已限制新测试的 CPU 用量。':adjusted?'已调低后台任务优先级。':'等待负载稳定回落。');
  }else if(high){
-  title='负载上升';message=high+' 超限，持续 15 秒后启动保护。';tone='warm';
+  const observe=s.调度模式==='无人值守'&&s.可用内存GB>2&&s.系统提交百分比<92;
+  title=observe?'高负载运行中':'负载上升';
+  message=observe?'内存仍有余量，保持运行。':high+' 超限，持续 15 秒后启动保护。';tone='warm';
+ }
+ if(!bad&&s.白名单保护进程数&&tone!=='bad'&&!s.恢复观察秒数){
+  message=s.白名单保护进程数+' 个白名单进程受保护，'+(s.调度应用数?'其他后台任务已降载。':'保持原有调度。');
  }
  if(!bad&&s.远控服务!=='服务运行中'&&tone==='good'){
   title='远程状态待检查';message='电脑负载正常，请查看保护页的 UU 状态。';tone='warm';
@@ -465,6 +597,11 @@ function banner(){
 }
 function render(){
  bad=checkState();
+ if(waiting&&(current.调度设置异常||current.调度模式===waiting.mode&&JSON.stringify(current.自定义白名单)===JSON.stringify(waiting.extra))){
+  waiting=null;
+  if(current.调度设置异常)feedback='后台未能读取设置，请重新保存。';
+ }
+ scheduleControls();
  const at=clock(current.更新时间);
  label('time',at?(bad?'上次 ':'更新于 ')+at:bad);
  document.querySelector('.signal').style.background=bad?'var(--warm)':'var(--good)';
@@ -488,6 +625,7 @@ function apply(s){
   rows.push([t,c,g,f,m]);
  }
  for(const k of ['项目','测试活动','告警历史','当前超限项','应用排行'])if(s[k]!=null&&!Array.isArray(s[k]))throw Error();
+ if(s.自定义白名单!=null&&!Array.isArray(s.自定义白名单)||s.内置白名单&&Object.values(s.内置白名单).some(n=>!Array.isArray(n)))throw Error();
  if(s.应用排行?.some(p=>typeof p?.名称!=='string')||s.项目?.some(p=>typeof p?.项目!=='string')||[...(s.测试活动||[]),...(s.告警历史||[])].some(a=>!Array.isArray(a)))throw Error();
  if(!periodChosen&&rows.length){
   const target=rows.at(-1)[0]-rows[0][0]<60000?1:5;

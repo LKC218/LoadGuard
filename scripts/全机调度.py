@@ -1,7 +1,10 @@
 """当前账户的应用占用与可逆降载策略。这里只生成候选列表，不控制进程或电源。"""
 from dataclasses import dataclass
+import json
 import os
-from pathlib import PureWindowsPath
+import re
+import tempfile
+from pathlib import Path, PureWindowsPath
 
 import win32api
 import win32con as con
@@ -9,6 +12,109 @@ import win32gui as gui
 import win32process as proc
 import win32security as security
 import win32ts
+
+
+# 固定名单始终生效。扩展名按可执行文件名精确匹配，不接收路径或通配符。
+MODES = ("日常", "渲染", "无人值守")
+RENDERERS = {
+    "Blender": ("blender.exe", "blender-launcher.exe"),
+    "3ds Max": ("3dsmax.exe", "3dsmaxcmd.exe", "3dsmaxbatch.exe"),
+    "D5 Render": ("d5.exe", "d5render.exe", "d5render-win64-shipping.exe"),
+    "Lumion": ("lumion.exe", "lumionpro.exe"),
+    "Unity": ("unity.exe", "unityshadercompiler.exe", "unitylightmapper.exe", "unity.burst.ilpostprocessor.exe"),
+    "Unreal Engine": ("unrealeditor.exe", "unrealeditor-cmd.exe", "ue4editor.exe", "ue4editor-cmd.exe",
+                      "unreallightmass.exe", "shadercompileworker.exe", "unrealpak.exe"),
+    "Cinema 4D": ("cinema 4d.exe", "cinema4d.exe", "c4d.exe", "team render client.exe",
+                  "team render server.exe", "c4dpy.exe"),
+    "独立渲染器": ("vray.exe", "vraystandalone.exe", "corona.exe", "redshiftcmdline.exe",
+                   "octane.exe", "mayabatch.exe", "husk.exe", "mantra.exe"),
+}
+BUILTIN = frozenset(n for names in RENDERERS.values() for n in names)
+
+
+@dataclass(frozen=True)
+class Preferences:
+    mode: str = "日常"
+    extra: tuple = ()
+
+    @property
+    def protected(self):
+        return BUILTIN.union(self.extra)
+
+    @classmethod
+    def parse(cls, mode, extra):
+        if mode not in MODES or not isinstance(extra, list) or len(extra) > 32:
+            raise ValueError("模式或数量无效，最多添加 32 个进程名")
+        names = set()
+        for name in extra:
+            if not isinstance(name, str):
+                raise ValueError("请输入进程名")
+            name = name.strip().lower()
+            if not re.fullmatch(r"[\w][\w .()+-]{0,90}\.exe", name) or ".." in name:
+                raise ValueError("请填写完整的 .exe 文件名，不能包含路径或通配符")
+            if name not in BUILTIN:
+                names.add(name)
+        return cls(mode, tuple(sorted(names)))
+
+    def data(self):
+        return {"mode": self.mode, "extra": list(self.extra)}
+
+
+def read_preferences(path):
+    try:
+        with path.open(encoding="utf-8-sig") as f:
+            raw = f.read(16385)
+    except FileNotFoundError:
+        return Preferences()
+    if len(raw) > 16384:
+        raise ValueError("设置文件过大")
+    config = json.loads(raw)
+    if not isinstance(config, dict) or set(config) != {"mode", "extra"}:
+        raise ValueError("无效的调度设置")
+    return Preferences.parse(config["mode"], config["extra"])
+
+
+def save_preferences(path, mode, extra):
+    prefs = Preferences.parse(mode, extra)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as f:
+        tmp = Path(f.name)
+        try:
+            json.dump(prefs.data(), f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        except Exception:
+            f.close()
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return prefs.data()
+
+
+def protected_ids(rows, samples, protected):
+    """保护名单进程，以及已确认创建顺序的可追溯子进程。"""
+    direct = {pid for pid, s in samples.items() if s.name in protected}
+    direct.update(p.pid for p in rows.values() if p.name in protected)
+    guarded = set(direct)
+    for p in rows.values():
+        child = p
+        for _ in range(12):
+            parent = rows.get(child.parent)
+            if parent is None:
+                sample = samples.get(child.parent)
+                if child.parent in direct and sample and sample.born <= child.timestamp():
+                    guarded.add(p.pid)
+                break
+            if parent.timestamp() > child.timestamp():
+                break
+            if parent.pid in guarded:
+                guarded.add(p.pid)
+                break
+            child = parent
+    return guarded
 
 
 COMPILERS = frozenset("msbuild ninja cl link clang clang++ clang-cl gcc g++ cc1 cc1plus rustc "
@@ -126,6 +232,7 @@ class Applications:
         self.at = None
         self.last = {}
         self.hot = set()
+        self.guarded = set()
 
     def observe(self, now, samples, gpu, focus):
         self.focus, self.visible = focus
@@ -176,27 +283,36 @@ class Applications:
             p = parent
         return True
 
-    def choose(self, rows, browsers, tracked, load, active):
+    def choose(self, rows, browsers, tracked, load, active, prefs=Preferences()):
         """浏览器按专用标志识别。其他作业需连续两次占用对应的紧张资源。"""
         chosen = []
+        self.guarded = protected_ids(rows, self.last, prefs.protected)
+        for pid in self.guarded:
+            if pid in self.last:
+                group = self.groups[self.last[pid].name]
+                group["受保护"] = group.get("受保护", 0) + 1
         for p, is_gpu in browsers:
-            if self.background(p, rows) and self.owned(rows[p.parent]):
+            if p.pid not in self.guarded and self.background(p, rows) and self.owned(rows[p.parent]):
                 self.groups[p.name]["类型"] = "无界面测试"
                 if active:
                     chosen.append((p, is_gpu))
         hot = set()
         for p in rows.values():
             kind = batch_kind(p)
-            if not kind or not self.background(p, rows):
+            if p.pid in self.guarded or not kind or not self.background(p, rows):
                 continue
             self.groups[p.name]["类型"] = kind
             key = (p.pid, p.born)
-            high_cpu = load.cpu >= 85 and self.cpu.get(p.pid, 0) >= 2
-            high_gpu = kind == "后台渲染" and (load.gpu or 0) >= 90 and self.gpu.get(p.pid, 0) >= 10
-            if high_cpu or high_gpu:
+            cpu = self.cpu.get(p.pid, 0)
+            high_cpu = load.cpu >= 85 and cpu >= 2
+            if prefs.mode == "渲染":
+                high_cpu = cpu >= 1 and (load.cpu >= 70 or (load.gpu or 0) >= 80 or bool(load.reasons()))
+            elif prefs.mode == "无人值守":
+                high_cpu = cpu >= 2 and (load.free <= 2 or load.commit >= 92)
+            if high_cpu:
                 hot.add(key)
             if active and (key in tracked or (key in hot and key in self.hot)):
-                chosen.append((p, high_gpu))
+                chosen.append((p, False))
         self.hot = hot
         return chosen
 
@@ -206,9 +322,9 @@ class Applications:
                 self.groups[item.row.name]["已降载"] += 1
         # 各榜单前八名和正在调整的应用。状态文件不包含命令行、路径或窗口标题。
         apps = list(self.groups.values())
-        top = {a["名称"] for a in apps if a["已降载"] or a["前台"] or a["类型"]}
+        top = {a["名称"] for a in apps if a["已降载"] or a["前台"] or a["类型"] or a.get("受保护")}
         for k in ("CPU", "GPU", "内存MB"):
             top.update(a["名称"] for a in sorted(apps, key=lambda a: a[k] or 0, reverse=True)[:8]
                        if a[k])
-        return dict(应用排行=[a for a in apps if a["名称"] in top], 已采样进程数=len(self.last),
+        return dict(白名单保护进程数=len(self.guarded), 应用排行=[a for a in apps if a["名称"] in top], 已采样进程数=len(self.last),
                     前台已核实=bool(self.focus), 调度应用数=sum(bool(a["已降载"]) for a in apps))

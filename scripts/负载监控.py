@@ -1,6 +1,7 @@
 """LoadGuard · Windows 后台负载监控。用 python 负载监控.py start / status / stop。"""
 
 import argparse
+import base64
 from collections import defaultdict, deque
 import ctypes as ct
 from dataclasses import dataclass
@@ -44,9 +45,20 @@ _apps_spec.loader.exec_module(apps)
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "runtime"
+PREFERENCES = ROOT / ".local" / "scheduling.json"
 STATUS = DATA / "负载监控状态.json"
 LOG = DATA / "负载监控记录.txt"
 PANEL = ROOT / "ui" / "dashboard.html"
+VERSION_FILE = ROOT / "VERSION"
+try:
+    APP_VERSION = VERSION_FILE.read_text(encoding="utf-8-sig").strip()
+except OSError:
+    APP_VERSION = "0.0.0-dev"
+if not re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?", APP_VERSION):
+    raise RuntimeError("VERSION 不是有效的 SemVer")
+BRAND = PANEL.parent / "brand"
+APP_ICON = BRAND / "loadguard.ico"
+PANEL_TITLE = "LoadGuard · 电脑负载与任务保护"
 STOP = r"Local\PlaywrightLoadMonitor.v1.Stop"
 SESSION = win32ts.ProcessIdToSessionId(os.getpid())
 INTERVAL = 5
@@ -119,12 +131,25 @@ class Policy:
     since = None
     last_sample = None
 
-    def update(self, load, now):
+    mode = "日常"
+
+    def update(self, load, now, mode="日常"):
+        if mode != self.mode:
+            self.mode, self.active, self.since = mode, False, None
         # 采样中断期间不累计高负载或恢复时长。
         if self.last_sample is not None and now - self.last_sample > INTERVAL * 2.5:
             self.since = None
         self.last_sample = now
-        condition = load.cool() if self.active else bool(load.reasons())
+        if mode == "无人值守":
+            # 持续满载属于正常场景，只有内存压力才触发。恢复也不要求停止计算。
+            condition = ((load.free > 3 and load.commit < 85) if self.active
+                         else (load.free <= 2 or load.commit >= 92))
+        elif mode == "渲染":
+            condition = ((load.cpu < 60 and load.gpu is not None and load.gpu < 65
+                          and load.free > 5 and load.commit < 78) if self.active
+                         else (load.cpu >= 70 or (load.gpu or 0) >= 80 or bool(load.reasons())))
+        else:
+            condition = load.cool() if self.active else bool(load.reasons())
         if not condition:
             self.since = None
         elif self.since is None:
@@ -394,11 +419,13 @@ class Notices:
         key = (level, review)
         if load:
             if level == "正常" and self.previous and self.previous[0] != "正常":
-                messages.append(("正常", "负载已回落，退出高负载保护。"))
+                messages.append(("正常", "负载已回落，解除高负载预警。"))
             elif level != "正常" and (key != self.previous or
                                       (load.reasons() and now - self.sent.get(level, -1e9) >= 600)):
                 causes = "、".join(load.reasons()) or "恢复观察"
                 info = f"{causes}。已调低 CPU {cpus} 个、GPU {gpus} 个进程的优先级。"
+                if not cpus and not gpus:
+                    info = f"{causes}。{risk.get('调度模式', '日常')}模式持续监测，未调整进程优先级。"
                 if level in ("危险", "极危"):
                     info = f"内存可用 {load.free:.1f} GB，提交量 {load.commit:.0f}%。" + risk["重启保护"]
                 messages.append((level, info))
@@ -600,8 +627,8 @@ class Adjustment:
             self.gpu = None
 
 
-def reconcile(tracked, targets, limits=frozenset()):
-    wanted = {(row.pid, row.born): (row, gpu) for row, gpu in targets}
+def reconcile(tracked, targets, limits=frozenset(), excluded=apps.BUILTIN):
+    wanted = {(row.pid, row.born): (row, gpu) for row, gpu in targets if row.name not in excluded}
     for key, item in list(tracked.items()):
         try:
             if item.exited() or key not in wanted:
@@ -631,12 +658,22 @@ def launch_view(action):
     subprocess.Popen(cmd, cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
+def icon_state(level, error, optimize, adjusted):
+    """托盘颜色独立于通知开关。仅实际调整资源时显示降载色。"""
+    if error or level in {"危险", "极危"}:
+        return "danger"
+    if not optimize:
+        return "paused"
+    return "relief" if adjusted else "loadguard"
+
+
 class Tray:
     """本地通知区域图标。退出由主循环完成，先恢复调度再释放句柄。"""
 
     def __init__(self, stop):
         self.stop = stop
         self.added = False
+        self.icons = {}
         wc = gui.WNDCLASS()
         wc.lpszClassName = "PlaywrightLoadMonitor"
         wc.hInstance = win32api.GetModuleHandle(None)
@@ -664,7 +701,7 @@ class Tray:
         if action == con.WM_RBUTTONUP:
             menu = gui.CreatePopupMenu()
             try:
-                gui.AppendMenu(menu, con.MF_STRING, 3, "打开电脑负载看板")
+                gui.AppendMenu(menu, con.MF_STRING, 3, "打开 LoadGuard 面板")
                 if REMINDERS_ENABLED:
                     gui.AppendMenu(menu, con.MF_STRING, 4, "设置企业微信告警")
                 gui.AppendMenu(menu, con.MF_STRING, 1, "查看监控记录")
@@ -694,10 +731,29 @@ class Tray:
                 gui.DestroyMenu(menu)
         return 0
 
-    def update(self, title, alert):
+    def _icon(self, state):
+        if state not in self.icons:
+            try:
+                size = max(16, win32api.GetSystemMetrics(con.SM_CXSMICON))
+                handle = gui.LoadImage(0, str(BRAND / (state + ".ico")), con.IMAGE_ICON,
+                                       size, size, con.LR_LOADFROMFILE)
+                if not handle:
+                    raise OSError("图标无效")
+                self.icons[state] = handle
+            except (gui.error, OSError):
+                logging.warning("托盘图标不可用，切换备用图标 %s", state)
+                self.icons[state] = None
+        if self.icons[state]:
+            return self.icons[state]
+        if state != "loadguard":
+            return self._icon("loadguard")
+        # 资源被删除时也保留退出入口，共享系统句柄不归本进程释放。
+        return gui.LoadIcon(0, con.IDI_APPLICATION)
+
+    def update(self, title, alert, state="loadguard"):
         if not REMINDERS_ENABLED:
             alert = ""
-        icon = gui.LoadIcon(0, con.IDI_WARNING if alert else con.IDI_INFORMATION)
+        icon = self._icon(state)
         flags = gui.NIF_ICON | gui.NIF_TIP | gui.NIF_MESSAGE
         data = (self.hwnd, 1, flags, con.WM_APP + 1, icon, title[:120])
         try:
@@ -712,9 +768,15 @@ class Tray:
             self.added = False
 
     def close(self):
-        if self.added:
-            gui.Shell_NotifyIcon(gui.NIM_DELETE, (self.hwnd, 1))
-        gui.DestroyWindow(self.hwnd)
+        try:
+            if self.added:
+                gui.Shell_NotifyIcon(gui.NIM_DELETE, (self.hwnd, 1))
+        finally:
+            for handle in self.icons.values():
+                if handle:
+                    gui.DestroyIcon(handle)
+            self.icons.clear()
+            gui.DestroyWindow(self.hwnd)
 
 
 def wait_for_stop(stop, deadline):
@@ -727,7 +789,7 @@ def wait_for_stop(stop, deadline):
 
 
 def write_status(state, **data):
-    record = {"更新时间": datetime.now().isoformat(timespec="seconds"), "监控进程": os.getpid(),
+    record = {"更新时间": datetime.now().isoformat(timespec="seconds"), "版本": APP_VERSION, "监控进程": os.getpid(),
               "主动提醒": REMINDERS_ENABLED,
               "状态": state, **data}
     tmp = STATUS.with_suffix(".tmp")
@@ -739,12 +801,26 @@ def write_status(state, **data):
         logging.warning("状态写入失败 %s", ex)
 
 
-def final_reading(wmi, counters, sources):
+def protected_jobs(prefs):
+    # 也保护未纳入 WMI 候选列表的引擎和自定义程序。只读进程名。
+    guard = prefs.protected
+    processes = {pid: name.lower() for sid, pid, name, _ in win32ts.WTSEnumerateProcesses()
+                 if sid == SESSION and name}
+    if os.getpid() not in processes:
+        raise RuntimeError("最终进程检查不完整")
+    return {pid for pid, name in processes.items() if name in guard}
+
+
+def final_reading(wmi, counters, sources, expected=None):
     rows = snapshot(wmi)
     load = counters.read()
     counts = Activity().update(rows, sources, counters.gpu_pids, {}, time.monotonic(), "")
+    prefs = apps.read_preferences(PREFERENCES)
     busy = counts["测试实例数"] + counts["其他作业进程数"]
-    return rescue.Reading(load.gpu is not None and bool(rows), load.free < 1 and load.commit > 95,
+    if protected_jobs(prefs):
+        busy = max(1, busy)
+    valid = expected is None or expected == prefs
+    return rescue.Reading(valid and load.gpu is not None and bool(rows), load.free < 1 and load.commit > 95,
                           responsiveness(rows) in rescue.HUNG, busy, rescue.remote_state(rows), False), rows
 
 
@@ -758,7 +834,8 @@ def monitor(stop, hosts):
                    if p.name == "codex.exe" and p.pid in hosts}
     logging.info("开始监控，已指定的项目进程 %s", sorted(pid for pid, _ in sources))
     counters = None
-    policy, tracked = Policy(), {}
+    policy, alerts, tracked = Policy(), Policy(), {}
+    prefs = apps.Preferences()
     application_load = apps.Applications()
     risk, activity, notices, wx = Risk(), Activity(), Notices(), WeCom()
     aid = rescue.Rescue()
@@ -793,10 +870,22 @@ def monitor(stop, hosts):
                                        None, "采样失败", now, 0, 0, stamp)
                 write_status("正在重试采样", 异常="采样失败", 自动重启=False, 告警历史=list(notices.events))
                 if tray:
-                    tray.update("采样失败，正在重试", alert)
+                    tray.update("LoadGuard · 采样失败，正在重试", alert, "danger")
                 continue
-            active = policy.update(load, now)
+            # 原有预警独立采样，模式只改变调度，不能修改授权或降低应急门槛。
+            warning = alerts.update(load, now)
             error = ""
+            try:
+                current = apps.read_preferences(PREFERENCES)
+                if prefs != current:
+                    logging.info("调度设置变更 %s，自定义保护 %d 项", current.mode, len(current.extra))
+                    application_load.hot.clear()
+                    aid.gap()
+                    prefs = current
+            except (OSError, ValueError):
+                error = "调度设置无效，已暂停降载"
+                aid.gap()
+            active = policy.update(load, now, prefs.mode)
             counts = {"项目": [], "测试实例数": None, "其他作业进程数": None, "测试活动": []}
             jobs = None
             response = "未核实"
@@ -812,15 +901,18 @@ def monitor(stop, hosts):
                 roots = browser_jobs(rows, sources)
                 samples = apps.user_samples(SESSION)
                 application_load.observe(now, samples, counters.gpu_pids, apps.windows())
-                allowed = optimize and load.gpu is not None and time.monotonic() - now <= 4
+                allowed = not error and optimize and load.gpu is not None and time.monotonic() - now <= 4
                 targets = application_load.choose(rows, candidates(rows, sources, roots),
-                                                  tracked, load, active and allowed)
+                                                  tracked, load, active and allowed, prefs)
                 if active and allowed and aid.limited_after is not None:
                     limits = {pid for pid, (_, eligible) in roots.items() if eligible and
                               rows[pid].timestamp().timestamp() >= aid.limited_after}
-                reconcile(tracked, targets, limits)
+                reconcile(tracked, targets, limits, prefs.protected)
                 counts = activity.update(rows, sources, counters.gpu_pids, tracked, now, stamp, roots)
                 counts.update(application_load.report(tracked))
+                direct = {pid for pid, item in samples.items() if item.name in prefs.protected}
+                counts["其他作业进程数"] += sum(
+                    pid not in rows or (not apps.protects_job(rows[pid]) and pid not in roots) for pid in direct)
                 jobs = counts["测试实例数"] + counts["其他作业进程数"]
                 response = responsiveness(rows)
             except Exception:
@@ -836,14 +928,14 @@ def monitor(stop, hosts):
                 state = "正在重试恢复"
             if load.gpu is None:
                 error = "显卡计数器不可用"
-            assessment = risk.check(load, active, now, cpus + gpus, response, jobs, error)
+            assessment = risk.check(load, warning, now, cpus + gpus, response, jobs, error)
             sample = rescue.Reading(not error and time.monotonic()-now <= 4 and jobs is not None,
                                     load.free < 1 and load.commit > 95, response in rescue.HUNG,
                                     jobs, uu, bool(cpus + gpus))
             pressure = load.cpu >= 90 or (load.gpu or 0) >= 95 or load.free <= 2 or load.commit >= 92
             try:
-                assessment.update(aid.update(now, sample, active=active and optimize, pressure=pressure, rows=rows,
-                                  check=lambda: final_reading(wmi, counters, sources),
+                assessment.update(aid.update(now, sample, active=warning and active and optimize, pressure=pressure, rows=rows,
+                                  check=lambda: final_reading(wmi, counters, sources, prefs),
                                   stop=lambda: event.WaitForSingleObject(stop, 0) != event.WAIT_TIMEOUT))
             except Exception:
                 logging.exception("救援检查失败")
@@ -851,7 +943,8 @@ def monitor(stop, hosts):
                 error = "救援检查失败"
                 assessment.update(自动重启=False, 重启保护="核查失败，已暂缓")
             del rows
-            assessment["自动降载"] = optimize
+            assessment.update(调度模式=prefs.mode, 自定义白名单=prefs.extra, 内置白名单=apps.RENDERERS,
+                              自动降载=optimize, 调度设置异常=error.startswith("调度设置"))
             assessment["已限制渲染进程"] = sum(item.affinity is not None for item in tracked.values())
             assessment["恢复观察秒数"] = int(now - policy.since) if active and policy.since is not None else 0
             assessment["已用内存GB"] = round(total_ram-load.free, 2)
@@ -874,7 +967,10 @@ def monitor(stop, hosts):
                          已调低GPU优先级进程数=gpus, 异常=error, 告警历史=list(notices.events),
                          采样记录=list(history), 企业微信=push, **assessment, **counts)
             if tray:
-                tray.update(f"双击查看负载 · {level} · {state}\n{load.summary()}", alert)
+                style = icon_state(level, error, optimize, cpus + gpus + assessment["已限制渲染进程"])
+                summary = {"paused": "降载已暂停", "relief": "正在降载",
+                           "danger": error or level, "loadguard": state}[style]
+                tray.update(f"LoadGuard · {prefs.mode} · {summary}\n{load.summary()}", alert, style)
     finally:
         for _ in range(3):
             reconcile(tracked, [])
@@ -890,7 +986,15 @@ def monitor(stop, hosts):
 
 
 class PanelData:
-    """仅开放一个只读入口。未向界面开放命令、凭据、任意路径或系统控制。"""
+    """只读本机状态，仅允许保存调度模式和进程名，不能控制电源或执行命令。"""
+
+    def save_schedule(self, mode, extra):
+        try:
+            return {"saved": apps.save_preferences(PREFERENCES, mode, extra)}
+        except ValueError as exc:
+            return {"error": str(exc)}
+        except OSError:
+            return {"error": "保存失败，请检查本机设置目录的写入权限"}
 
     def read_status(self, since=None):
         try:
@@ -904,9 +1008,20 @@ class PanelData:
             return {}
 
 
+def panel_html():
+    html = PANEL.read_text(encoding="utf-8").replace('data-mode="file"', 'data-mode="desktop"', 1)
+    # 桌面 WebView 使用内存页面，没有相对资源根目录。
+    for name in ("loadguard.svg", "compact.svg"):
+        asset = BRAND / name
+        if asset.is_file():
+            data = base64.b64encode(asset.read_bytes()).decode("ascii")
+            html = html.replace("brand/" + name, "data:image/svg+xml;base64," + data)
+    return html
+
+
 def show_panel(check=None):
     import webview
-    title = "电脑负载与任务保护"
+    title = PANEL_TITLE
     hwnd = gui.FindWindow(None, title) if not check else None
     if hwnd:
         gui.ShowWindow(hwnd, con.SW_RESTORE)
@@ -915,14 +1030,17 @@ def show_panel(check=None):
         except gui.error:
             pass
         return
-    html = PANEL.read_text(encoding="utf-8").replace('data-mode="file"', 'data-mode="desktop"', 1)
+    html = panel_html()
+    ct.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LoadGuard.Desktop")
     win = webview.create_window(title, html=html, js_api=PanelData(), text_select=True, width=1060,
                                 height=800, min_size=(430, 540), hidden=bool(check), focus=not check)
-    webview.start(check, win if check else None, gui="edgechromium", http_server=False, private_mode=True)
+    webview.start(check, win if check else None, gui="edgechromium", http_server=False, private_mode=True,
+                  icon=str(APP_ICON) if APP_ICON.is_file() else None)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=f"LoadGuard {APP_VERSION}")
     parser.add_argument("action", choices=["start", "run", "stop", "status", "dashboard", "wecom"])
     parser.add_argument("--source", nargs="+", type=int, default=[], help="额外指定已核对的项目 Codex 进程")
     args = parser.parse_args()

@@ -1,6 +1,9 @@
 """只使用合成指标和测试进程自身，不给电脑施加真实负载。"""
 from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import os
+import struct
 import unittest
 from unittest.mock import patch
 
@@ -12,6 +15,11 @@ HOT = replace(NORMAL, gpu=96)
 
 
 class MonitorTests(unittest.TestCase):
+    def test_version_file_and_runtime_version_use_semver(self):
+        version = (m.ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
+        self.assertRegex(version, r"^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$")
+        self.assertEqual(m.APP_VERSION, version)
+
     def test_pause_or_foreground_restores_only_test_process(self):
         wmi = m.win32com.client.GetObject(r"winmgmts:\\.\root\cimv2")
         pid = os.getpid()
@@ -38,18 +46,18 @@ class MonitorTests(unittest.TestCase):
     def test_whole_computer_batch_detection_needs_two_hot_samples(self, _):
         born = "20261226064654.421588-480"
         parent = m.Row("cmd.exe", 1, 0, born, "")
-        blender = m.Row("blender.exe", 11, 1, born, "blender.exe -b scene.blend")
-        rows = {1: parent, 11: blender}
+        compiler = m.Row("cl.exe", 11, 1, born, "cl.exe /c sample.cpp")
+        rows = {1: parent, 11: compiler}
         app = m.apps.Applications()
         first = {1: m.apps.Sample("cmd.exe", parent.timestamp(), 0, 2**20),
-                 11: m.apps.Sample("blender.exe", blender.timestamp(), 0, 4 * 2**20)}
+                 11: m.apps.Sample("cl.exe", compiler.timestamp(), 0, 4 * 2**20)}
         app.observe(0, first, {}, (999, set()))
-        self.assertEqual(m.apps.batch_kind(blender), "后台渲染")
+        self.assertEqual(m.apps.batch_kind(compiler), "编译构建")
         self.assertEqual(app.choose(rows, [], {}, m.Load(95, 95, 2, 92), True), [])
-        second = {1: first[1], 11: m.apps.Sample("blender.exe", blender.timestamp(), 50_000_000, 4 * 2**20)}
+        second = {1: first[1], 11: m.apps.Sample("cl.exe", compiler.timestamp(), 50_000_000, 4 * 2**20)}
         app.observe(5, second, {}, (999, set()))
         self.assertEqual(app.choose(rows, [], {}, m.Load(95, 95, 2, 92), True), [])
-        third = {1: first[1], 11: m.apps.Sample("blender.exe", blender.timestamp(), 100_000_000, 4 * 2**20)}
+        third = {1: first[1], 11: m.apps.Sample("cl.exe", compiler.timestamp(), 100_000_000, 4 * 2**20)}
         app.observe(10, third, {}, (999, set()))
         self.assertEqual([(p.pid, gpu) for p, gpu in
                           app.choose(rows, [], {}, m.Load(95, 95, 2, 92), True)], [(11, False)])
@@ -58,7 +66,7 @@ class MonitorTests(unittest.TestCase):
         for focus in [(0, set()), (11, set()), (1, {1}), (999, {11})]:
             app.observe(15, third, {}, focus)
             self.assertFalse(app.choose(rows, [], tracked, HOT, True))
-        self.assertEqual(app.groups["blender.exe"]["内存MB"], 4)
+        self.assertEqual(app.groups["cl.exe"]["内存MB"], 4)
 
     def test_background_only_classification(self):
         for program, args, expected in (
@@ -77,21 +85,21 @@ class MonitorTests(unittest.TestCase):
                 self.assertTrue(m.apps.protects_job(p))
 
     def test_foreground_missing_identity_and_reuse(self):
-        p = m.Row("blender.exe", 5, 4, "20261226064654.421588-480", "blender -b x.blend")
+        p = m.Row("cl.exe", 5, 4, "20261226064654.421588-480", "cl /c x.cpp")
         item = m.apps.Sample(p.name, p.timestamp(), 1, 0)
         a = m.apps.Applications()
         a.observe(0, {5: item}, {5: 80}, (9, set()))
         self.assertFalse(a.choose({5:p}, [], {}, HOT, True))
         a.observe(5, {5: item}, {5: 80}, (9, set()))
-        self.assertEqual(a.choose({5:p}, [], {}, HOT, True), [(p,True)])
+        self.assertEqual(a.choose({5:p}, [], {(5,p.born):object()}, HOT, True), [(p,False)])
         a.observe(10, {5: replace(item, born=p.timestamp()+m.timedelta(seconds=1))}, {5:80}, (9,set()))
-        self.assertFalse(a.choose({5:p}, [], {}, HOT, True))
+        self.assertFalse(a.choose({5:p}, [], {(5,p.born):object()}, HOT, True))
         self.assertFalse(a.cpu)
         a.observe(15, {}, {5: 80}, (9, set()))
-        self.assertFalse(a.choose({5:p}, [], {}, HOT, True))
+        self.assertFalse(a.choose({5:p}, [], {(5,p.born):object()}, HOT, True))
         a.observe(20, {5: item}, {5: 80}, (9, set()))
-        self.assertFalse(a.choose({5:p,4:replace(p,pid=4,name="gameviewer.exe")}, [], {}, HOT, True))
-        self.assertNotIn("x.blend", str(a.report({})))
+        self.assertFalse(a.choose({5:p,4:replace(p,pid=4,name="gameviewer.exe")}, [], {(5,p.born):object()}, HOT, True))
+        self.assertNotIn("x.cpp", str(a.report({})))
 
     def test_extra_jobs_in_final_recheck(self):
         p = m.Row("handbrakecli.exe", 123, 0, "20261226064654.421588-480", "")
@@ -112,13 +120,58 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(m.WeCom().update(risk, HOT, 0, "time"), "已关闭")
             read.assert_not_called()
             send.assert_not_called()
-        with patch.object(m.gui, "Shell_NotifyIcon") as notify, patch.object(m.gui, "LoadIcon", return_value=1):
+        with patch.object(m.gui, "Shell_NotifyIcon") as notify, patch.object(m.gui, "LoadImage", return_value=1):
             tray = m.Tray.__new__(m.Tray)
-            tray.hwnd, tray.added = 1, False
-            tray.update("静默监控", alert)
+            tray.hwnd, tray.added, tray.icons = 1, False, {}
+            tray.update("静默监控", alert, "danger")
             self.assertTrue(notify.called)
             for call in notify.call_args_list:
                 self.assertFalse(call.args[1][2] & m.gui.NIF_INFO)
+
+    def test_icon_state_prioritizes_errors_and_actual_throttling(self):
+        self.assertEqual(m.icon_state("预警", "", True, False), "loadguard")
+        self.assertEqual(m.icon_state("正常", "", True, True), "relief")
+        self.assertEqual(m.icon_state("正常", "", False, False), "paused")
+        for level in ("危险", "极危"):
+            self.assertEqual(m.icon_state(level, "", False, True), "danger")
+        self.assertEqual(m.icon_state("正常", "采样失败", True, False), "danger")
+
+    def test_tray_reuses_and_releases_loaded_handles(self):
+        tray = m.Tray.__new__(m.Tray)
+        tray.hwnd, tray.added, tray.icons = 1, False, {}
+        with patch.object(m.gui, "LoadImage", side_effect=[21, 35]) as load, \
+                patch.object(m.gui, "DestroyIcon") as destroy, patch.object(m.gui, "DestroyWindow"):
+            self.assertEqual(tray._icon("loadguard"), 21)
+            self.assertEqual(tray._icon("danger"), 35)
+            self.assertEqual(tray._icon("loadguard"), 21)
+            self.assertEqual(load.call_count, 2)
+            tray.close()
+            self.assertEqual([c.args[0] for c in destroy.call_args_list], [21, 35])
+            self.assertFalse(tray.icons)
+
+    def test_icon_files_have_native_tray_and_desktop_sizes(self):
+        for name in ("loadguard", "danger", "relief", "paused"):
+            data = (m.BRAND / (name + ".ico")).read_bytes()
+            reserved, kind, count = struct.unpack_from("<HHH", data)
+            self.assertEqual((reserved, kind), (0, 1))
+            sizes = set()
+            for i in range(count):
+                width, height, length, start = struct.unpack_from("<BB6xII", data, 6 + i * 16)
+                self.assertEqual(width, height)
+                self.assertGreater(length, 0)
+                self.assertLessEqual(start + length, len(data))
+                sizes.add(width or 256)
+            self.assertTrue({16, 20, 24, 28, 32, 40, 48, 64} <= sizes)
+            if name == "loadguard":
+                self.assertTrue({96, 128, 256} <= sizes)
+
+    def test_desktop_embeds_offline_brand_graphics(self):
+        html = m.panel_html()
+        self.assertIn(m.PANEL_TITLE, html)
+        self.assertIn('data-mode="desktop"', html)
+        self.assertIn('id="logo" src="data:image/svg+xml;base64,', html)
+        self.assertIn('rel="icon" href="data:image/svg+xml;base64,', html)
+        self.assertNotIn('="brand/', html)
 
     @patch.object(m, "REMINDERS_ENABLED", True)
     def test_no_wecom_message_without_config(self):
@@ -129,7 +182,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_no_power_control_in_view(self):
         public = {n for n in dir(m.PanelData) if not n.startswith("_")}
-        self.assertEqual(public, {"read_status"})
+        self.assertEqual(public, {"read_status", "save_schedule"})
 
     def test_reading_loss_is_an_alert_not_authorization(self):
         with patch.object(m.logging, "log"):
@@ -306,6 +359,122 @@ class MonitorTests(unittest.TestCase):
             m.proc.SetPriorityClass(h, original)
 
 
+
+
+class ModeTests(unittest.TestCase):
+    def test_modes_separate_from_warnings_and_cooldown(self):
+        policy, alert = m.Policy(), m.Policy()
+        for t in range(0, 100, 5):
+            self.assertFalse(policy.update(replace(HOT, cpu=100), t, "无人值守"))
+            alert.update(HOT, t)
+        self.assertTrue(alert.active)
+        for t in (100,105,110,115):
+            active = policy.update(replace(HOT, free=1.9), t, "无人值守")
+        self.assertTrue(active)
+        for t in range(120,185,5):
+            active = policy.update(HOT, t, "无人值守")
+        self.assertFalse(active)
+        for t in (185,190,195,200):
+            active = policy.update(replace(NORMAL, commit=92), t, "无人值守")
+        self.assertTrue(active)
+        mild = replace(NORMAL, cpu=73)
+        for t in range(205,225,5):
+            active = policy.update(mild, t, "渲染")
+        self.assertTrue(active)
+        self.assertFalse(policy.update(mild, 225, "日常"))
+        self.assertFalse(policy.update(HOT, 230, "无人值守"))
+
+    def test_renderers_blocked_at_both_layers(self):
+        for mode in m.apps.MODES:
+            for name in ["blender.exe", "3dsmaxcmd.exe", "d5render.exe", "lumion.exe",
+                         "unityshadercompiler.exe", "unrealeditor-cmd.exe", "cinema 4d.exe", "redshiftcmdline.exe"]:
+                p = m.Row(name, 11, 5, "20261226064654.421588-480", name+" --background file")
+                a = m.apps.Applications()
+                samples = {11: m.apps.Sample(name, p.timestamp(), 0, 1024)}
+                prefs = m.apps.Preferences(mode)
+                for t in (0,5,10):
+                    a.observe(t,samples,{11:99},(99,set()))
+                    self.assertFalse(a.choose({11:p}, [], {(11,p.born):1}, HOT, True, prefs))
+                self.assertEqual(a.report({})["白名单保护进程数"],1)
+                with patch.object(m,"Adjustment") as adjustment:
+                    m.reconcile({},[(p,True)],{5})
+                    adjustment.assert_not_called()
+
+    def test_browser_child_and_custom_names(self):
+        born = "20261226064654.421588-480"
+        parent = m.Row("studio.exe",1,0,born,"studio")
+        browser = m.Row("chrome.exe",2,1,born,"chrome")
+        worker = m.Row("chrome.exe",3,2,born,"chrome --type=renderer")
+        rows = {2:browser,3:worker}
+        samples = {p.pid:m.apps.Sample(p.name,p.timestamp(),0,1000) for p in [parent,browser,worker]}
+        a = m.apps.Applications()
+        a.observe(0,samples,{},(99,set()))
+        self.assertEqual(a.choose(rows,[(worker,False)],{},HOT,True),[(worker,False)])
+        for name in ("STUDIO.EXE","chrome.exe"):
+            a.observe(5,samples,{},(99,set()))
+            prefs=m.apps.Preferences.parse("渲染",[name])
+            self.assertFalse(a.choose(rows,[(worker,False)],{},HOT,True,prefs))
+        a.observe(10,samples,{},(99,set()))
+        prefs=m.apps.Preferences.parse("日常",["chrom.exe"])
+        self.assertEqual(a.choose(rows,[(worker,False)],{},HOT,True,prefs),[(worker,False)])
+
+    def test_render_more_selective_than_unattended(self):
+        p = m.Row("cl.exe",11,0,"20261226064654.421588-480","cl /c x.cpp")
+        load = replace(NORMAL, cpu=74)
+        for mode, count in (("日常",0), ("渲染",1), ("无人值守",0)):
+            a = m.apps.Applications()
+            for t in (0,5,10):
+                sample=m.apps.Sample(p.name,p.timestamp(),t*500000*(os.cpu_count() or 1),0)
+                a.observe(t,{11:sample},{},(99,set()))
+                selected = a.choose({11:p},[],{},load,True,m.apps.Preferences(mode))
+            self.assertEqual(len(selected), count)
+
+    def test_adding_running_process_restores_prior_settings(self):
+        wmi = m.win32com.client.GetObject(r"winmgmts:\\.\root\cimv2")
+        row = m.snapshot(wmi)[os.getpid()]
+        h = m.win32api.GetCurrentProcess()
+        original = (m.proc.GetPriorityClass(h),m.gpu_priority(h),m.proc.GetProcessAffinityMask(h))
+        tracked = {}
+        try:
+            m.reconcile(tracked,[(row,True)])
+            self.assertEqual(m.proc.GetPriorityClass(h),m.CPU_LOW)
+            m.reconcile(tracked,[(row,True)],{row.parent},m.apps.Preferences.parse("日常",[row.name]).protected)
+            self.assertFalse(tracked)
+            self.assertEqual((m.proc.GetPriorityClass(h),m.gpu_priority(h),m.proc.GetProcessAffinityMask(h)),original)
+        finally:
+            m.reconcile(tracked,[])
+
+    def test_panel_validates_and_saves_only_schedule(self):
+        with TemporaryDirectory() as temp, patch.object(m,"PREFERENCES",Path(temp)/"test.json"), \
+                patch.object(m.rescue,"remember") as power, patch.object(m.subprocess,"run") as run:
+            self.assertEqual(m.apps.read_preferences(m.PREFERENCES).mode,"日常")
+            a=m.PanelData()
+            self.assertEqual(a.save_schedule("渲染",["One.EXE","one.exe","blender.exe"])["saved"]["extra"],["one.exe"])
+            for mode,names in (("未知",[]), ("日常",["a/b.exe"]), ("日常",["*.exe"]), ("日常",["../evil"]),
+                               ("无人值守",["ok.exe"]*33),("日常",{"Enabled":1}),("日常",[42])):
+                self.assertIn("error",a.save_schedule(mode,names))
+            settings=m.apps.read_preferences(m.PREFERENCES)
+            self.assertEqual(settings,m.apps.Preferences("渲染",("one.exe",)))
+            with patch.object(m.apps.Path,"replace",side_effect=OSError):
+                self.assertIn("error",a.save_schedule("无人值守",[]))
+            self.assertEqual(m.apps.read_preferences(m.PREFERENCES),settings)
+            self.assertEqual(len(list(Path(temp).iterdir())),1)
+            m.PREFERENCES.write_text('{"Enabled":1}')
+            with self.assertRaises(ValueError):
+                m.apps.read_preferences(m.PREFERENCES)
+            power.assert_not_called()
+            run.assert_not_called()
+
+    def test_whitelist_blocks_final_recheck(self):
+        with patch.object(m,"snapshot",return_value={1:m.Row("explorer.exe",1,0,"","")}), \
+                patch.object(m,"responsiveness",return_value="桌面无响应"), \
+                patch.object(m.rescue,"remote_state",return_value="服务已停止"), \
+                patch.object(m,"Counters") as c, patch.object(m.apps,"read_preferences",return_value=m.apps.Preferences()), \
+                patch.object(m.win32ts,"WTSEnumerateProcesses",return_value=[
+                    (m.SESSION,os.getpid(),"pythonw.exe",None), (m.SESSION,91,"UnrealEditor.exe",None)]):
+            c.read.return_value=m.Load(100,100,.3,99)
+            self.assertGreater(m.final_reading(None,c,set())[0].jobs,0)
+            self.assertFalse(m.final_reading(None,c,set(),m.apps.Preferences("渲染"))[0].complete)
 
 class RescueTests(unittest.TestCase):
     """强制替换所有真实副作用，包含服务恢复、注册表保存、系统重启和外部程序。"""
