@@ -10,6 +10,7 @@ from unittest.mock import patch
 import win32ui
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import t3_sessions
 import 负载监控 as app
 
 
@@ -64,6 +65,9 @@ def main():
             return reading()
 
     source = Source()
+    tracker = t3_sessions.Tracker()
+    task = dict(id="fake", run="test", project="离线测试", title="<模拟任务>",
+                started=tracker.since, status="running", activity="执行中")
 
     def check(window):
         try:
@@ -74,6 +78,9 @@ def main():
             gui.ShowWindow(hwnd, con.SW_SHOWNOACTIVATE)
             js = window.evaluate_js
             wait_for(lambda: js("!paused && current.更新时间 && !bad"))
+            wait_for(lambda: js("sessions?.ready && sessions.active.length===1"))
+            js("navigate('sessions')")
+            wait_for(lambda: js("$('sessionList').querySelector('strong')?.textContent==='<模拟任务>'"))
             for i in range(9):
                 if i % 3 == 0 and i:
                     gui.ShowWindow(hwnd, con.SW_RESTORE)
@@ -87,9 +94,13 @@ def main():
                 if gui.GetClientRect(child) != size or not size[2] or not size[3]:
                     raise AssertionError("最小化时丢失有效显示区域")
                 before = source.calls
+                if i == 0:
+                    task.update(status="completed", ended=t3_sessions.utc_now())
                 time.sleep(5.3 if i == 0 else .16)
                 if source.calls != before:
-                    raise AssertionError("最小化期间仍在轮询")
+                    raise AssertionError(f"第 {i+1} 次最小化期间仍读取负载，次数 {before} → {source.calls}")
+                if i == 0 and (not tracker.snapshot()["recent"] or js("sessions.recent.length")):
+                    raise AssertionError("最小化时应继续跟踪会话并暂停界面刷新")
                 if i % 3 == 1:
                     gui.ShowWindow(hwnd, con.SW_SHOWMAXIMIZED)
                 elif i == 3:
@@ -103,6 +114,11 @@ def main():
                     app.activate_panel(hwnd)
                 check_frame(hwnd)
                 wait_for(lambda: source.calls > before and js("!paused && !bad"))
+                if i == 0:
+                    wait_for(lambda: js("!$('sessionRecent').hidden && $('sessionAlerts').children.length===1"))
+                    js("document.querySelector('.session-dismiss').click()")
+                    wait_for(lambda: js("$('sessionRecent').hidden"))
+                    js("navigate('home')")
                 if (gui.GetClientRect(child) != gui.GetClientRect(hwnd)
                         or gui.ClientToScreen(child, (0, 0)) != gui.ClientToScreen(hwnd, (0, 0))):
                     raise AssertionError("恢复后显示区域不匹配")
@@ -114,11 +130,14 @@ def main():
             window.destroy()
 
     with patch.object(app, "PANEL_TITLE", "LoadGuard · 窗口恢复测试"), \
-            patch.object(app, "PanelData", return_value=source):
-        app.show_panel(check)
+            patch.object(app.DesktopPanel, "read_status", source.read_status), \
+            patch.object(t3_sessions, "read_runs", side_effect=lambda *_: [task.copy()]), \
+            patch.object(gui, "FlashWindowEx") as flash:
+        app.show_panel(check, tracker)
     if errors:
         raise errors[0]
-    print("普通窗口恢复、直接最大化、最大化后恢复共 9 次，首帧与暂停刷新检查通过。")
+    flash.assert_called_once()
+    print("共 9 次窗口恢复，首帧、暂停负载刷新、会话跟踪和提醒检查通过。")
 
 
 if __name__ == "__main__":
