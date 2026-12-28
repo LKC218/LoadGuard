@@ -2,7 +2,7 @@
 
 # LoadGuard
 
-当前版本 **v0.1.0**。版本来源、提交约定和发布流程见 [项目规范](docs/project-standard.md)，变化记录见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本 [**v0.1.1**](https://github.com/LKC218/LoadGuard/releases/tag/v0.1.1)。版本来源、提交约定和发布流程见 [项目规范](docs/project-standard.md)，变化记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 一个在 Windows 本机运行的负载监控与任务保护工具。后台渲染、编译或自动化测试让电脑变慢时，LoadGuard 会调低符合条件的后台进程优先级，负载稳定回落后恢复原设置。
 
@@ -20,9 +20,10 @@
 
 ```powershell
 python -m pip install -r requirements.txt
-python -I -B scripts/负载监控.py start
-python -I -B scripts/负载监控.py dashboard
+python -I -B scripts/quick_start.pyw
 ```
+
+以后可双击 [quick_start.pyw](scripts/quick_start.pyw) 启动监控并打开面板。已打开的面板会直接回到前台，原本最大化的窗口会保持最大化。如果 Windows 没有关联 `.pyw` 文件，或关联了其他 Python 环境，请使用上面的第二条命令。
 
 关闭面板后监控仍会运行。右键托盘可暂停自动降载、查看日志或恢复优先级并退出。启动命令只影响当前会话。若需要登录后自动启动，可在当前用户的启动文件夹中创建指向同一 Python 环境下 pythonw.exe 的快捷方式，参数使用 `-I -B "<项目绝对路径>\scripts\负载监控.py" run`。
 
@@ -32,7 +33,7 @@ python -I -B scripts/负载监控.py dashboard
 
 ```powershell
 python -I -B -X utf8 scripts/负载监控.py status
-python -B -X utf8 scripts/test_负载监控.py
+python -I -B -X utf8 scripts/test_负载监控.py
 python -I -B scripts/负载监控.py stop
 ```
 
