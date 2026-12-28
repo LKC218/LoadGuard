@@ -105,6 +105,33 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(self.tracker.poll())
         self.assertEqual(self.tracker.recent[0]["run"], "next")
 
+    def test_late_and_simultaneous_completions_without_replaying_dismissed_runs(self):
+        self.task("first", "completed", stamp(20))
+        self.assertTrue(self.tracker.poll())
+        self.tracker.dismiss("first")
+        self.task("late", "completed", stamp(12))
+        self.task("same", "completed", stamp(20))
+        self.task("active")
+        rows = t3.read_runs(self.data, stamp(10), self.tracker._seen)
+        self.assertEqual({r["run"] for r in rows}, {"late", "same", "active"})
+        self.assertTrue(self.tracker.poll())
+        self.assertEqual([r["run"] for r in self.tracker.recent], ["same", "late"])
+        self.assertFalse(self.tracker.poll())
+
+    def test_thread_plan_uses_latest_valid_step_of_current_run(self):
+        self.task("live", tid="thread")
+        with closing(sqlite3.connect(self.path)) as db:
+            table = t3.PREFIX + "turn_items"
+            db.execute(f"ALTER TABLE {table} ADD COLUMN thread_id")
+            db.execute(f"CREATE INDEX plans ON {table}(thread_id,type,status)")
+            for i, run in enumerate(("live", "live", "older")):
+                payload = json.dumps({"steps": [{"status": "running", "text": str(i)}]})
+                db.execute(f"INSERT INTO {table} VALUES(?,?,'todo_list','completed',?,'thread')", (run, i, payload))
+            db.execute(f"INSERT INTO {table} VALUES('live',5,'todo_list','completed','broken','thread')")
+            db.commit()
+        self.assertFalse(self.tracker.poll())
+        self.assertEqual(self.tracker.active[0]["step"], "1")
+
     def test_reopen_discards_old_alerts_and_resets_sound(self):
         self.task("old", "completed", stamp(11))
         self.assertTrue(self.api.session_sound(True)["sound"])

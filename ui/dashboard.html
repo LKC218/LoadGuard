@@ -921,8 +921,17 @@ function apply(s){
  const stamp=s?.更新时间;
  if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(stamp)||!num(Date.parse(stamp)))throw Error();
  if(!failure&&stamp===current.更新时间&&s.监控进程===current.监控进程&&s.状态===current.状态&&s.异常===current.异常&&bad===checkState())return;
- const rows=[];
- for(const [at,c,g,f,m] of (s.采样记录||[]).slice(-180)){
+ const kept=desktop?(s.沿用样本数??0):0;
+ let rows=[],incoming=(s.采样记录||[]).slice(-180);
+ if(kept){
+  if(!Number.isInteger(kept)||kept<0||kept+incoming.length>180||
+     current.监控进程!==s.监控进程||!(current.采样记录?.length>=kept))throw Error();
+  s.采样记录=current.采样记录.slice(-kept).concat(incoming);
+  // 上轮过滤过异常样本或时钟回拨时，用原始数据重新校验整段。
+  if(historyRows.length===current.采样记录.length)rows=historyRows.slice(-kept);
+  else incoming=s.采样记录;
+ }
+ for(const [at,c,g,f,m] of incoming){
   const t=Date.parse(at);
   if(!num(t)||![c,f,m].every(num)||g!=null&&!num(g))continue;
   if(t<=rows.at(-1)?.[0])rows.length=0;
@@ -958,7 +967,8 @@ async function update(id){
  try{
   let s;
   if(mode==='desktop'){
-   s=await Promise.race([window.pywebview.api.read_status(current.更新时间||null),
+   const since=!failure&&current.更新时间?[current.更新时间,current.监控进程]:null;
+   s=await Promise.race([window.pywebview.api.read_status(since),
     new Promise((_,reject)=>timeout=setTimeout(reject,3800))]);
   }else{
    const file=await handle.getFile();

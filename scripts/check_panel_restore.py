@@ -110,6 +110,24 @@ def check_lenses(js):
     })"""))
 
 
+def check_history(js):
+    """同一批合成样本全量和分段到达时应得到完全相同的曲线。"""
+    if not js("""(()=>{
+        const full=current, samples=full.采样记录, baseline=JSON.stringify(historyRows);
+        const first={...full,监控进程:123,更新时间:samples[174][0],采样记录:samples.slice(0,175)};
+        apply(first);
+        const saved=historyRows[0];
+        apply({...full,监控进程:123,沿用样本数:175,采样记录:samples.slice(175)});
+        const same=historyRows[0]===saved && JSON.stringify(historyRows)===baseline &&
+                   JSON.stringify(current.采样记录)===JSON.stringify(samples);
+        apply({...full,监控进程:124,采样记录:samples.slice(-1)});
+        const reset=historyRows.length===1;
+        apply(full);
+        return same && reset && JSON.stringify(historyRows)===baseline;
+    })()"""):
+        raise AssertionError("增量历史、监控重新启动或全量恢复后的曲线不一致")
+
+
 def check_interactions(hwnd, js):
     gui, con = app.gui, app.con
     for width in (460, 735, 1060):
@@ -171,7 +189,8 @@ def main():
 
         def read_status(self, since=None):
             self.calls += 1
-            return dict(reading(), 自定义白名单=[])
+            self.since = since
+            return dict(reading(), 自定义白名单=[], 监控进程=111)
 
         def save_schedule(self, mode, extra):
             time.sleep(.08)
@@ -192,6 +211,7 @@ def main():
             js = window.evaluate_js
             wait_for(lambda: js("!paused && current.更新时间 && !bad"))
             wait_for(lambda: js("sessions?.ready && sessions.active.length===1"))
+            check_history(js)
             check_material(window)
             check_title_bar(hwnd, js)
             check_interactions(hwnd, js)
@@ -232,6 +252,8 @@ def main():
                     app.activate_panel(hwnd)
                 check_frame(hwnd)
                 wait_for(lambda: source.calls > before and js("!paused && !bad"))
+                if not source.since or source.since[1] != 111:
+                    raise AssertionError("恢复后没有携带已显示的监控进程信息")
                 if i == 0:
                     if not gui.GetWindowLong(hwnd, con.GWL_EXSTYLE) & con.WS_EX_TOPMOST:
                         raise AssertionError("最小化后丢失置顶状态")

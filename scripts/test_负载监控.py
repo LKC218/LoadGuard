@@ -2,6 +2,7 @@
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import json
 import os
 import struct
 import sys
@@ -17,6 +18,59 @@ HOT = replace(NORMAL, gpu=96)
 
 
 class MonitorTests(unittest.TestCase):
+    def test_desktop_sample_delta_and_skipped_response(self):
+        def reading(i, pid=42):
+            return dict(更新时间=str(i), 监控进程=pid, 采样记录=[[n, 30, 25, 8, 70] for n in range(i, i + 180)])
+
+        with TemporaryDirectory() as folder, patch.object(m, "STATUS", Path(folder) / "status.json"):
+            def publish(i):
+                m.STATUS.write_text(json.dumps(reading(i)), encoding="utf-8")
+                os.utime(m.STATUS, (1000+i, 1000+i))
+
+            api = m.PanelData()
+            publish(0)
+            self.assertEqual(api.read_status(), reading(0))
+            self.assertIsNone(api.read_status(["0", 42]))
+            publish(1)
+            one = api.read_status(["0", 42])
+            self.assertEqual(one["沿用样本数"], 179)
+            self.assertEqual(one["采样记录"], reading(1)["采样记录"][-1:])
+            publish(13)
+            missed = api.read_status(["1", 42])
+            self.assertEqual(missed["沿用样本数"], 168)
+            self.assertEqual(missed["采样记录"], reading(13)["采样记录"][-12:])
+            # 模拟桥接超时。客户端仍持有上一版，不能误判为最新或漏掉中间读数。
+            self.assertEqual(api.read_status(["1", 42]), reading(13))
+            self.assertEqual(api.read_status(["13", 99]), reading(13))
+            self.assertEqual(api.read_status(), reading(13))
+            publish(200)
+            self.assertEqual(api.read_status(["13", 42]), reading(200))
+            self.assertEqual(m.panel_delta(reading(0), reading(1, 99)), reading(1, 99))
+            corrected = reading(1)
+            corrected["采样记录"][20][1] = 95
+            self.assertEqual(m.panel_delta(reading(0), corrected), corrected)
+
+    def test_process_scan_consumes_short_batches_and_rechecks_each_snapshot(self):
+        wmi = Mock()
+        enum = wmi.ExecQuery.return_value._NewEnum.return_value._oleobj_
+        proc = Mock(Name="Python.EXE", ProcessId=7, ParentProcessId=1, CreationDate="one",
+                    CommandLine=None, KernelModeTime="200", UserModeTime="11", WorkingSetSize="4096")
+        reused = Mock(Name="Node.exe", ProcessId=7, ParentProcessId=3, CreationDate="two",
+                      CommandLine="node test.js", KernelModeTime=None, UserModeTime="7", WorkingSetSize=None)
+        enum.Next.side_effect = [(Mock(CreationDate=None, Name="cmd.exe", KernelModeTime=0,
+                                       UserModeTime=0, WorkingSetSize=0),), (proc,), (), (reused,), ()]
+        with patch.object(m.win32com.client.dynamic, "DumbDispatch", side_effect=lambda obj: obj):
+            self.assertEqual(m.snapshot(wmi), {7: m.Row("python.exe", 7, 1, "one", "", 211, 4096)})
+            self.assertEqual(m.snapshot(wmi), {7: m.Row("node.exe", 7, 3, "two", "node test.js", 7, 0)})
+        self.assertEqual(wmi.ExecQuery.call_count, 2)
+        self.assertEqual(list(m.process_records([proc])), [proc])
+
+    def test_incomplete_scan_is_not_used(self):
+        result = Mock()
+        result._NewEnum.return_value._oleobj_.Next.side_effect = [(object(),), OSError("中途失败")]
+        with patch.object(m.win32com.client.dynamic, "DumbDispatch"), self.assertRaises(OSError):
+            list(m.process_records(result))
+
     def test_version_file_and_runtime_version_use_semver(self):
         version = (m.ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
         self.assertRegex(version, r"^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$")

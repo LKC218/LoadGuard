@@ -10,16 +10,28 @@ from urllib.parse import quote
 
 DATA = Path(os.environ.get("T3CODE_HOME") or Path.home() / ".t3").expanduser().absolute() / "userdata"
 PREFIX = "orchestration_v2_projection_"
+# 分开查询活动与完成记录。完成分支从可见会话按时间查找，保留与 T3
+# 最近执行记录索引一致的条件。没有该索引的旧库也能按相同语义查询。
 QUERY = f"""
+WITH matching AS (
+    SELECT thread_id, run_id, status, requested_at, completed_at, payload_json
+    FROM {PREFIX}runs WHERE status IN ('queued','preparing','starting','running','waiting')
+    UNION ALL
+    SELECT r.thread_id, r.run_id, r.status, r.requested_at, r.completed_at, r.payload_json
+    FROM {PREFIX}threads t CROSS JOIN {PREFIX}runs r ON r.thread_id=t.thread_id
+    WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
+      AND r.status='completed' AND r.completed_at>=?
+      AND (r.completed_at IS NULL)=0 AND r.status<>'queued'
+      AND NOT (r.status='cancelled' AND json_extract(r.payload_json,'$.startedAt') IS NULL)
+      AND r.run_id NOT IN (SELECT value FROM json_each(?))
+)
 SELECT t.thread_id AS id, t.title, p.title AS project, r.run_id AS run, r.status,
        coalesce(json_extract(r.payload_json,'$.startedAt'),r.requested_at) AS started,
        r.completed_at AS ended
-FROM {PREFIX}runs r
-JOIN {PREFIX}threads t ON t.thread_id=r.thread_id
+FROM matching r
+CROSS JOIN {PREFIX}threads t ON t.thread_id=r.thread_id
 LEFT JOIN projection_projects p ON p.project_id=t.project_id
-WHERE (r.status IN ('queued','preparing','starting','running','waiting')
-       OR (r.status='completed' AND r.completed_at>=?))
-  AND t.deleted_at IS NULL AND t.archived_at IS NULL
+WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
   AND json_extract(t.payload_json,'$.lineage.relationshipToParent') IS NOT 'subagent'
   AND json_extract(t.payload_json,'$.lineage.sideChat') IS NULL
   AND json_extract(t.payload_json,'$.lineage.workflowStep') IS NULL
@@ -34,6 +46,12 @@ PLAN = f"""
 SELECT json_extract(payload_json,'$.steps') FROM {PREFIX}turn_items
 WHERE run_id=? AND type='todo_list' AND json_valid(payload_json) ORDER BY ordinal DESC LIMIT 1
 """
+# 一元 + 仅阻止按 ordinal 索引倒扫整个长任务，先按会话、类型筛选少量计划再排序。
+THREAD_PLAN = f"""
+SELECT json_extract(payload_json,'$.steps') FROM {PREFIX}turn_items
+WHERE thread_id=? AND run_id=? AND type='todo_list' AND json_valid(payload_json)
+ORDER BY +ordinal DESC LIMIT 1
+"""
 ACTIVITY = f"""
 SELECT type,status FROM {PREFIX}turn_items WHERE run_id=? ORDER BY ordinal DESC LIMIT 1
 """
@@ -44,7 +62,7 @@ ACTIVITIES = {
 }
 
 
-def progress(db, row):
+def progress(db, row, by_thread):
     request = db.execute(REQUEST, (row["id"],)).fetchone()
     if request:
         row["activity"] = "等你答复" if request[0] == "user_input" else "等你确认"
@@ -53,7 +71,10 @@ def progress(db, row):
                        "waiting": "等待中"}.get(row["status"], "执行中")
     if row["status"] != "running":
         return
-    plan = db.execute(PLAN, (row["run"],)).fetchone()
+    if by_thread:
+        plan = db.execute(THREAD_PLAN, (row["id"], row["run"])).fetchone()
+    else:
+        plan = db.execute(PLAN, (row["run"],)).fetchone()
     if plan and isinstance(plan[0], str) and plan[0].startswith("["):
         steps = json.loads(plan[0])
         if steps and all(isinstance(s, dict) for s in steps):
@@ -67,7 +88,7 @@ def progress(db, row):
         row["activity"] = ACTIVITIES.get(latest["type"], "执行中")
 
 
-def read_runs(data, since):
+def read_runs(data, since, seen=()):
     path = data / "statev2.sqlite"
     if not path.is_file():
         raise FileNotFoundError
@@ -76,10 +97,12 @@ def read_runs(data, since):
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
-        rows = [dict(r) for r in db.execute(QUERY, (since,))]
+        # 只排除已经处理的完成记录，不移动时间下界，以免漏掉延迟入库的短任务。
+        rows = [dict(r) for r in db.execute(QUERY, (since, json.dumps(list(seen))))]
+        by_thread = any(col[1] == "thread_id" for col in db.execute(f"PRAGMA table_info({PREFIX}turn_items)"))
         for row in rows:
             if row["status"] != "completed":
-                progress(db, row)
+                progress(db, row, by_thread)
         return rows
 
 
@@ -140,7 +163,7 @@ class Tracker:
 
     def poll(self):
         try:
-            rows = read_runs(self.data, self.since)
+            rows = read_runs(self.data, self.since, self._seen)
         except FileNotFoundError:
             error = "未找到本机 T3 数据，启动 T3 后会自动重试。"
         except (sqlite3.Error, OSError, ValueError):

@@ -181,6 +181,20 @@ def born_time(born):
     return datetime.strptime(born[:21], "%Y%m%d%H%M%S.%f").replace(tzinfo=offset)
 
 
+def process_records(result):
+    """批量读取同一次 WMI 快照，无需对每个进程重新加载 COM 类型信息。"""
+    try:
+        enum = result._NewEnum()._oleobj_
+    except AttributeError:
+        # 其他版本的 COM 包装器可能只提供常规迭代。
+        yield from result
+        return
+    # 即使某批不足 32 项也继续读到末尾。中途出错必须让监控按扫描失败处理。
+    while batch := enum.Next(32):
+        for record in batch:
+            yield win32com.client.dynamic.DumbDispatch(record)
+
+
 def snapshot(wmi):
     names = ("chrome", "chrome-headless-shell", "headless_shell", "node", "python",
              "pythonw", "dotnet", "powershell", "pwsh", "cmd", "codex", "T3 Code (Beta)",
@@ -191,7 +205,7 @@ def snapshot(wmi):
            f"WHERE SessionId={SESSION} AND ({where})")
     rows = (Row(p.Name.lower(), p.ProcessId, p.ParentProcessId, p.CreationDate, p.CommandLine or "",
                 int(p.KernelModeTime or 0) + int(p.UserModeTime or 0), int(p.WorkingSetSize or 0))
-            for p in wmi.ExecQuery(sql, "WQL", 48))
+            for p in process_records(wmi.ExecQuery(sql, "WQL", 48)))
     return {p.pid: p for p in rows if p.born}
 
 
@@ -1056,6 +1070,20 @@ def monitor(stop, hosts):
             tray.close()
 
 
+def panel_delta(previous, state):
+    """只有确认同一监控进程、相同连续样本时，才省略面板已有的历史。"""
+    if not state.get("监控进程") or previous.get("监控进程") != state["监控进程"]:
+        return state
+    old, rows = previous.get("采样记录"), state.get("采样记录")
+    if not isinstance(old, list) or not isinstance(rows, list) or not old or not rows:
+        return state
+    # 采样时间可能早于文件更新时间。按样本本身核对，允许最小化期间错过多轮。
+    for kept in range(min(len(old), len(rows)), 0, -1):
+        if rows[kept-1] == old[-1] and rows[:kept] == old[-kept:]:
+            return dict(state, 沿用样本数=kept, 采样记录=rows[kept:])
+    return state
+
+
 class PanelData:
     """只读本机状态，仅允许保存调度模式和进程名，不能控制电源或执行命令。"""
 
@@ -1069,12 +1097,18 @@ class PanelData:
 
     def read_status(self, since=None):
         try:
-            if since and STATUS.stat().st_mtime_ns == getattr(self, "_mtime", None) and since == getattr(self, "_stamp", None):
+            mtime = STATUS.stat().st_mtime_ns
+            last, previous = getattr(self, "_last_status", (None, {}))
+            stamp = previous.get("更新时间")
+            matched = bool(stamp) and since == [stamp, previous.get("监控进程")]
+            if mtime == last and (matched or (stamp and since == stamp)):
                 return None
-            self._mtime = STATUS.stat().st_mtime_ns
             state = json.loads(STATUS.read_text(encoding="utf-8"))
-            self._stamp = state.get("更新时间")
-            return state
+            if not isinstance(state, dict):
+                return {}
+            # 读完再一次性替换快照，超时或被丢弃的请求不能让下一次读取跳过样本。
+            self._last_status = mtime, state
+            return panel_delta(previous, state) if matched else state
         except (OSError, ValueError):
             return {}
 
