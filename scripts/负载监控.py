@@ -1019,21 +1019,85 @@ def panel_html():
     return html
 
 
-def show_panel(check=None):
-    import webview
-    title = PANEL_TITLE
-    hwnd = gui.FindWindow(None, title) if not check else None
-    if hwnd:
-        gui.ShowWindow(hwnd, con.SW_RESTORE)
-        try:
-            gui.SetForegroundWindow(hwnd)
-        except gui.error:
-            pass
+def activate_panel(hwnd):
+    """只还原最小化的窗口，重复打开时保留原来的最大化状态。"""
+    if gui.IsIconic(hwnd):
+        flags = gui.GetWindowPlacement(hwnd)[0]
+        gui.ShowWindow(hwnd, con.SW_SHOWMAXIMIZED if flags & con.WPF_RESTORETOMAXIMIZED else con.SW_RESTORE)
+    try:
+        gui.SetForegroundWindow(hwnd)
+    except gui.error:
+        pass
+
+
+def align_panel(form):
+    """窗口还原后以原生客户区为准，修正 WinForms 缓存未反映的子窗口偏移。"""
+    if form.IsDisposed or form.Disposing or form.webview.IsDisposed:
         return
+    hwnd, child = form.Handle.ToInt64(), form.webview.Handle.ToInt64()
+    if gui.IsIconic(hwnd):
+        return
+    if gui.ClientToScreen(hwnd, (0, 0)) != gui.ClientToScreen(child, (0, 0)):
+        gui.SetWindowPos(child, 0, 0, 0, 0, 0, con.SWP_NOSIZE | con.SWP_NOZORDER | con.SWP_NOACTIVATE)
+
+
+def prepare_panel(window):
+    """在 WinForms 界面线程上保留 WebView2 最后一次有效的显示区域。"""
+    from System import Action
+    from System.Drawing import ColorTranslator
+    from System.Windows.Forms import FormWindowState
+
+    form = window.native
+    view = form.webview
+    if form.is_dark_theme():
+        form.BackColor = view.DefaultBackgroundColor = ColorTranslator.FromHtml("#101524")
+
+    # 保留 Dock.Fill 对子窗口位置的管理，最小化时阻止它把 WebView2 缩到 0×0。
+    # 保留尺寸后页面可能收不到 visibilitychange，单独通知它暂停和恢复采样读取。
+    minimized = False
+
+    def notify(*_):
+        if view.CoreWebView2 is not None:
+            view.CoreWebView2.PostWebMessageAsString("loadguard:pause" if minimized else "loadguard:resume")
+
+    def fit(*_):
+        nonlocal minimized
+        if form.Disposing or view.IsDisposed:
+            return
+        size = form.ClientSize
+        hidden = form.WindowState == FormWindowState.Minimized or size.Width <= 0 or size.Height <= 0
+        if not hidden:
+            if view.MinimumSize != size:
+                view.MinimumSize = size
+            if view.Bounds != form.ClientRectangle:
+                view.Bounds = form.ClientRectangle
+        if minimized != hidden:
+            minimized = hidden
+            if not hidden:
+                # 首次绘制前校正。跨进程还原时 Windows 还可能继续移动子窗口，
+                # 当前消息处理完再复核一次，无偏移就不触发重绘。
+                align_panel(form)
+                form.BeginInvoke(Action(lambda: align_panel(form)))
+            notify()
+
+    form.ClientSizeChanged += fit
+    view.NavigationCompleted += notify
+    fit()
+
+
+def show_panel(check=None):
+    if not check:
+        hwnd = gui.FindWindow(None, PANEL_TITLE)
+        if hwnd:
+            activate_panel(hwnd)
+            return
+    import webview
     html = panel_html()
     ct.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LoadGuard.Desktop")
-    win = webview.create_window(title, html=html, js_api=PanelData(), text_select=True, width=1060,
+    win = webview.create_window(PANEL_TITLE, html=html, js_api=PanelData(), text_select=True, width=1060,
+                                background_color="#f2f5fc",
                                 height=800, min_size=(430, 540), hidden=bool(check), focus=not check)
+    win.events.before_show += prepare_panel
     webview.start(check, win if check else None, gui="edgechromium", http_server=False, private_mode=True,
                   icon=str(APP_ICON) if APP_ICON.is_file() else None)
 

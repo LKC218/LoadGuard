@@ -4,9 +4,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
 import struct
+import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 与项目规范的 python -I 兼容
 import 负载监控 as m
 
 
@@ -172,6 +174,39 @@ class MonitorTests(unittest.TestCase):
         self.assertIn('id="logo" src="data:image/svg+xml;base64,', html)
         self.assertIn('rel="icon" href="data:image/svg+xml;base64,', html)
         self.assertNotIn('="brand/', html)
+
+    def test_dashboard_already_visible_keeps_window_size(self):
+        with patch.object(m.gui, "FindWindow", return_value=42), \
+                patch.object(m.gui, "IsIconic", return_value=False), \
+                patch.object(m.gui, "ShowWindow") as show, \
+                patch.object(m.gui, "SetForegroundWindow") as focus:
+            m.show_panel()
+            show.assert_not_called()
+            focus.assert_called_once_with(42)
+
+    def test_panel_reopens_in_previous_window_state(self):
+        for flags, expected in [(0, m.con.SW_RESTORE), (m.con.WPF_RESTORETOMAXIMIZED, m.con.SW_SHOWMAXIMIZED)]:
+            with self.subTest(flags=flags), patch.object(m.gui, "IsIconic", return_value=True), \
+                    patch.object(m.gui, "GetWindowPlacement", return_value=(flags, 2, None, None, None)), \
+                    patch.object(m.gui, "ShowWindow") as show, patch.object(m.gui, "SetForegroundWindow"):
+                m.activate_panel(42)
+                show.assert_called_once_with(42, expected)
+
+    def test_only_realign_displaced_webview_after_restore(self):
+        form = Mock(IsDisposed=False, Disposing=False)
+        form.webview.IsDisposed = False
+        form.Handle.ToInt64.return_value = 41
+        form.webview.Handle.ToInt64.return_value = 42
+        with patch.object(m.gui, "IsIconic", side_effect=[True, False, False]), \
+                patch.object(m.gui, "ClientToScreen", side_effect=[(275, 164), (275, 164),
+                                                                  (275, 164), (32550, 32328)]), \
+                patch.object(m.gui, "SetWindowPos") as move:
+            m.align_panel(form)
+            m.align_panel(form)
+            move.assert_not_called()
+            m.align_panel(form)
+            move.assert_called_once_with(42, 0, 0, 0, 0, 0,
+                                         m.con.SWP_NOSIZE | m.con.SWP_NOZORDER | m.con.SWP_NOACTIVATE)
 
     @patch.object(m, "REMINDERS_ENABLED", True)
     def test_no_wecom_message_without_config(self):

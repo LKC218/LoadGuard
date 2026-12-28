@@ -633,8 +633,22 @@ function apply(s){
  }
  historyRows=rows;current=s;failure='';render();
 }
+let minimized=false,paused=document.hidden;
+function syncVisibility(){
+ const hidden=minimized||document.hidden;
+ if(hidden===paused)return;
+ paused=hidden;
+ if(paused){
+  clearTimeout(timer);
+  token++; // 忽略最小化前尚未返回的读取，避免覆盖恢复后的读数。
+  hideTip();
+ }else if(desktop||handle){
+  if(bad!==checkState())render();
+  start();
+ }
+}
 async function update(id){
- if(id!==token)return;
+ if(id!==token||paused)return;
  let timeout;
  try{
   let s;
@@ -650,22 +664,25 @@ async function update(id){
  }catch{
   if(id===token){failure='读取中断，正在重试';render()}
  }finally{clearTimeout(timeout)}
- if(id===token&&!document.hidden)timer=setTimeout(()=>update(id),5000);
+ if(id===token&&!paused)timer=setTimeout(()=>update(id),5000);
 }
 function start(){
  clearTimeout(timer);
- if((mode==='desktop'&&window.pywebview?.api)||handle)update(++token);
+ if(paused)return;
+ if((desktop&&window.pywebview?.api)||handle)update(++token);
  else if(mode==='file')$('connect').click();
 }
 navigate('home');
 if(snapshot)apply(initial);
 else{
  $('refresh').onclick=start;
- document.addEventListener('visibilitychange',()=>{
-  clearTimeout(timer);
-  if(!document.hidden&&(mode==='desktop'||handle)){if(bad!==checkState())render();start()}
- });
- if(mode==='desktop'){
+ document.addEventListener('visibilitychange',syncVisibility);
+ if(desktop){
+  window.chrome?.webview?.addEventListener('message',({data})=>{
+   if(data!=='loadguard:pause'&&data!=='loadguard:resume')return;
+   minimized=data==='loadguard:pause';
+   syncVisibility();
+  });
   if(window.pywebview?.api)start();else window.addEventListener('pywebviewready',start,{once:true});
  }else{
   $('filebar').hidden=false;
