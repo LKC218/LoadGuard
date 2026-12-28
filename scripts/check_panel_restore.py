@@ -233,8 +233,14 @@ def main():
                     raise AssertionError("最小化时丢失有效显示区域")
                 before = source.calls
                 if i == 0:
-                    task.update(status="completed", ended=t3_sessions.utc_now())
-                time.sleep(5.3 if i == 0 else .16)
+                    wait_for(lambda: gui.IsIconic(hwnd))
+                    # 模拟窗口已最小化，系统尚未将前台句柄交给下一个窗口。
+                    with patch.object(gui, "GetForegroundWindow", return_value=hwnd):
+                        task.update(status="completed", ended=t3_sessions.utc_now())
+                        time.sleep(5.3)
+                    flash.assert_called_once_with(hwnd, con.FLASHW_TRAY, 3, 0)
+                else:
+                    time.sleep(.16)
                 if source.calls != before:
                     raise AssertionError(f"第 {i+1} 次最小化期间仍读取负载，次数 {before} → {source.calls}")
                 if i == 0 and (not tracker.snapshot()["recent"] or js("sessions.recent.length")):

@@ -1160,12 +1160,14 @@ def watch_sessions(form, tracker, exit_signal):
 
     def notify(fresh, sound):
         try:
+            visible = gui.IsWindowVisible(hwnd) and not gui.IsIconic(hwnd)
             if fresh:
-                if hwnd != gui.GetForegroundWindow():
+                # 最小化过渡时前台句柄可能仍指向面板，用户已经看不到它。
+                if not visible or hwnd != gui.GetForegroundWindow():
                     gui.FlashWindowEx(hwnd, con.FLASHW_TRAY, 3, 0)
                 if sound:
                     winsound.MessageBeep()
-            if gui.IsWindowVisible(hwnd) and not gui.IsIconic(hwnd):
+            if visible:
                 form.BeginInvoke(Action(refresh))
         except (gui.error, RuntimeError, OSError):
             pass  # 窗口可能刚刚关闭。
