@@ -1008,6 +1008,62 @@ class PanelData:
             return {}
 
 
+class DesktopPanel(PanelData):
+    """只接受本次跟踪的轮次标识，页面不能指定文件路径或跳转地址。"""
+
+    def __init__(self, tracker):
+        self._tracker = tracker
+
+    def read_sessions(self):
+        return self._tracker.snapshot()
+
+    def session_sound(self, enabled):
+        self._tracker.set_sound(enabled)
+        return self.read_sessions()
+
+    def dismiss_session(self, run):
+        self._tracker.dismiss(run)
+        return self.read_sessions()
+
+    def open_session(self, run):
+        return self._tracker.open_run(run)
+
+
+def session_tracker():
+    # 仅打开桌面窗口时加载。后台负载监控不访问 T3。
+    spec = util.spec_from_file_location("t3_sessions", Path(__file__).with_name("t3_sessions.py"))
+    module = util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.Tracker()
+
+
+def watch_sessions(form, tracker):
+    from System import Action
+    import winsound
+
+    hwnd = form.Handle.ToInt64()
+
+    def refresh():
+        if not form.IsDisposed and not form.Disposing and not form.webview.IsDisposed:
+            view = form.webview.CoreWebView2
+            if view is not None:
+                view.PostWebMessageAsString("loadguard:sessions")
+
+    def notify(fresh, sound):
+        try:
+            if fresh:
+                if hwnd != gui.GetForegroundWindow():
+                    gui.FlashWindowEx(hwnd, con.FLASHW_TRAY, 3, 0)
+                if sound:
+                    winsound.MessageBeep()
+            if not gui.IsIconic(hwnd):
+                form.BeginInvoke(Action(refresh))
+        except (gui.error, RuntimeError, OSError):
+            pass  # 窗口可能刚刚关闭。
+
+    threading.Thread(target=tracker.watch, args=(notify,), name="T3Sessions", daemon=True).start()
+
+
 def panel_html():
     html = PANEL.read_text(encoding="utf-8").replace('data-mode="file"', 'data-mode="desktop"', 1)
     # 桌面 WebView 使用内存页面，没有相对资源根目录。
@@ -1085,21 +1141,30 @@ def prepare_panel(window):
     fit()
 
 
-def show_panel(check=None):
+def show_panel(check=None, tracker=None):
     if not check:
         hwnd = gui.FindWindow(None, PANEL_TITLE)
         if hwnd:
             activate_panel(hwnd)
             return
+        if tracker is None:
+            tracker = session_tracker()
     import webview
     html = panel_html()
     ct.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LoadGuard.Desktop")
-    win = webview.create_window(PANEL_TITLE, html=html, js_api=PanelData(), text_select=True, width=1060,
+    api = DesktopPanel(tracker) if tracker is not None else PanelData()
+    win = webview.create_window(PANEL_TITLE, html=html, js_api=api, text_select=True, width=1060,
                                 background_color="#f2f5fc",
                                 height=800, min_size=(430, 540), hidden=bool(check), focus=not check)
     win.events.before_show += prepare_panel
-    webview.start(check, win if check else None, gui="edgechromium", http_server=False, private_mode=True,
-                  icon=str(APP_ICON) if APP_ICON.is_file() else None)
+    if tracker is not None:
+        win.events.before_show += lambda: watch_sessions(win.native, tracker)
+    try:
+        webview.start(check, win if check else None, gui="edgechromium", http_server=False, private_mode=True,
+                      icon=str(APP_ICON) if APP_ICON.is_file() else None)
+    finally:
+        if tracker is not None:
+            tracker.stop()
 
 
 def main():
