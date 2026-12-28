@@ -217,7 +217,9 @@ html[data-frame=custom]{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,v
  html[data-frame=custom] aside{top:65px;padding-top:4px}
  html[data-frame=custom] main{padding-top:4px}
 }
-</style></head>
+</style>
+<link rel="stylesheet" href="glass.css">
+</head>
 <body>
 <div id="windowBar" hidden>
 <div id="resizeTop" aria-hidden="true"></div>
@@ -268,7 +270,7 @@ html[data-frame=custom]{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,v
 <div id="sessionList"></div>
 <div id="sessionEmpty">正在读取本机会话…</div>
 </div>
-<small>点击会话返回 T3。最小化后继续跟踪，关闭面板后停止。最多保留 5 条完成提醒。</small>
+<small>点击会话返回 T3。最小化继续跟踪，关闭后停止。最多保留 5 条提醒。</small>
 </section>
 <section id="apps" class="stack" hidden>
 <div class="card">
@@ -307,7 +309,7 @@ html[data-frame=custom]{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,v
 
 'use strict';
 const initial=null;
-const root=document.documentElement, mode=root.dataset.mode, snapshot=mode==='snapshot';
+const root=document.documentElement, mode=root.dataset.mode, snapshot=mode==='snapshot', desktop=mode==='desktop';
 const $=id=>document.getElementById(id);
 // 24 单位网格，轮廓、浅色面和实色细节分层，随当前主题着色。
 const icons={
@@ -354,12 +356,26 @@ function put(el,s){if(el.textContent!==s)el.textContent=s}
 function label(id,s){put($(id),s)}
 function markup(id,s){const el=$(id);if(el.lastHtml!==s){el.innerHTML=s;el.lastHtml=s}}
 function esc(s){return String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')}
-function press(container,selected){Array.from($(container).children).forEach((b,i)=>b.setAttribute('aria-pressed',String(i===selected)))}
+// 高光与按钮共用网格。点击时只更新序号，不读取布局或逐帧改变宽高。
+function placeLens(group,index){
+ if(snapshot)return;
+ group.dataset.lens=group.dataset.lens?'move':'still';
+ group.style.setProperty('--index',index);
+}
+if(!snapshot){
+ matchMedia('(max-width:680px)').addEventListener('change',()=>$('nav').dataset.lens='still');
+ if(desktop)window.addEventListener('scroll',()=>$('windowBar').classList.toggle('scrolled',scrollY>0),{passive:true});
+}
+function press(container,selected){
+ const el=$(container);
+ if(el.children[selected]?.getAttribute('aria-pressed')==='true')return;
+ Array.from(el.children).forEach((b,i)=>b.setAttribute('aria-pressed',String(i===selected)));
+ if(el.classList.contains('seg'))placeLens(el,selected);
+}
 function group(id,selected,fn){
  press(id,selected);
  Array.from($(id).children).forEach((b,i)=>b.onclick=()=>{press(id,i);fn(i)});
 }
-const desktop=mode==='desktop';
 const pages={home:'概览',...(desktop?{sessions:'会话'}:{}),apps:'应用',projects:'项目',events:'记录',rules:'保护'};
 const metrics=[
  ['CPU百分比','CPU','%','cpu','blue',85,'处理器总占用'],
@@ -379,6 +395,7 @@ function theme(dark){
  if(snapshot)return;
  root.dataset.appearance=dark?'dark':'light';
  markup('theme',icon(dark?'sun':'moon'));
+ if(desktop)window.pywebview?.api?.window_action?.(root.dataset.appearance);
 }
 document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
 theme(prefers.matches);
@@ -481,15 +498,21 @@ $('customItems').onclick=e=>{
 };
 
 function navigate(id){
+ const scroll=window.scrollY!==0;
+ if(page===id&&$('go-'+id).getAttribute('aria-current')==='page'){
+  if(scroll)window.scrollTo(0,0);
+  return;
+ }
  page=id;
  for(const key in pages){
   $(key).hidden=key!==id;
   $('go-'+key).setAttribute('aria-current',key===id?'page':'false');
  }
  label('title',pages[id]);
+ placeLens($('nav'),Object.keys(pages).indexOf(id));
  if(desktop)showSessions();
  render();
- window.scrollTo(0,0);
+ if(scroll)window.scrollTo(0,0);
 }
 for(const id in pages){
  const button=document.createElement('button');
@@ -913,10 +936,19 @@ function start(){
 navigate('home');
 if(snapshot)apply(initial);
 else{
- $('refresh').onclick=start;
+ $('refresh').onclick=()=>{
+  const glyph=$('refresh').firstElementChild;
+  if(!matchMedia('(prefers-reduced-motion:reduce)').matches&&!glyph.getAnimations().length){
+   glyph.animate([{transform:'rotate(0)'},{transform:'rotate(360deg)'}],{duration:260,easing:'ease-out'});
+  }
+  start();
+ };
  document.addEventListener('visibilitychange',syncVisibility);
  if(desktop){
   window.chrome?.webview?.addEventListener('message',({data})=>{
+   if(typeof data==='string'&&/^loadguard:material:(glass|local|solid)$/.test(data)){
+    root.dataset.material=data.split(':')[2];return
+   }
    if(typeof data==='string'&&/^loadguard:frame:[01]{3}$/.test(data)){windowState(data.slice(-3));return}
    if(data==='loadguard:sessions'){if(!paused)sessionRequest();return}
    if(data!=='loadguard:pause'&&data!=='loadguard:resume')return;

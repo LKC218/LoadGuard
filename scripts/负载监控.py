@@ -1071,6 +1071,8 @@ def watch_sessions(form, tracker):
 def panel_html():
     html = PANEL.read_text(encoding="utf-8").replace('data-mode="file"', 'data-mode="desktop"', 1)
     # 桌面 WebView 使用内存页面，没有相对资源根目录。
+    material = PANEL.with_name("glass.css").read_text(encoding="utf-8")
+    html = html.replace('<link rel="stylesheet" href="glass.css">', '<style>' + material + '</style>')
     for name in ("loadguard.svg", "compact.svg"):
         asset = BRAND / name
         if asset.is_file():
@@ -1104,14 +1106,10 @@ def align_panel(form):
 def prepare_panel(window, api):
     """在 WinForms 界面线程上保留 WebView2 最后一次有效的显示区域。"""
     from System import Action
-    from System.Drawing import ColorTranslator
     from System.Windows.Forms import FormWindowState
 
     form = window.native
     view = form.webview
-    if form.is_dark_theme():
-        form.BackColor = view.DefaultBackgroundColor = ColorTranslator.FromHtml("#101524")
-
     # 保留 Dock.Fill 对子窗口位置的管理，最小化时阻止它把 WebView2 缩到 0×0。
     # 保留尺寸后页面可能收不到 visibilitychange，单独通知它暂停和恢复采样读取。
     minimized = False
