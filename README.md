@@ -2,7 +2,7 @@
 
 # LoadGuard
 
-当前版本 [**v0.1.1**](https://github.com/LKC218/LoadGuard/releases/tag/v0.1.1)。版本来源、提交约定和发布流程见 [项目规范](docs/project-standard.md)，变化记录见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本 [**v0.2.0**](https://github.com/LKC218/LoadGuard/releases/tag/v0.2.0)。版本来源、提交约定和发布流程见 [项目规范](docs/project-standard.md)，变化记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 一个在 Windows 本机运行的负载监控与任务保护工具。后台渲染、编译或自动化测试让电脑变慢时，LoadGuard 会调低符合条件的后台进程优先级，负载稳定回落后恢复原设置。
 
@@ -12,6 +12,7 @@
 - 通过面板切换日常、渲染和无人值守模式，针对无界面测试、构建、压缩和离线转码任务按需降载。优先保护前台操作，常规降载不结束进程。
 - 渲染白名单在所有模式下生效，默认保护 Blender 命令行渲染等常用软件。进入“保护”页可添加自定义进程名，设置仅保存在本机。
 - 托盘常驻，面板按需打开。运行无需 Agent 或云端服务，默认只写本机日志。
+- 桌面面板的[「会话」页](docs/usage.md#t3-会话)跟踪本机 T3 任务，显示活动、计划进度和耗时。完成后可直接点回原会话，最小化期间仍会提醒。未安装 T3 也可以使用负载监控。
 - 支持对已安装的 UU 远程组件进行有限恢复。应急重启默认关闭，已经设置过的账户沿用原有选择。
 
 ## 快速开始
@@ -34,6 +35,7 @@ python -I -B scripts/quick_start.pyw
 ```powershell
 python -I -B -X utf8 scripts/负载监控.py status
 python -I -B -X utf8 scripts/test_负载监控.py
+python -I -B -X utf8 scripts/test_t3_sessions.py
 python -I -B scripts/负载监控.py stop
 ```
 
