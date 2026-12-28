@@ -73,6 +73,89 @@ def check_title_bar(hwnd, js):
         raise AssertionError("还原后窗口尺寸变化")
 
 
+def check_material(window):
+    from System import Boolean, Func
+
+    js = window.evaluate_js
+    wait_for(lambda: js("['glass','local','solid'].includes(root.dataset.material)"))
+    material = js("root.dataset.material")
+    transparent = window.native.Invoke(Func[Boolean](lambda: window.native.webview.DefaultBackgroundColor.A == 0))
+    if transparent != (material == "glass"):
+        raise AssertionError("桌面材质和 WebView 背景不一致")
+    if js("matchMedia('(forced-colors:active)').matches || matchMedia('(prefers-reduced-transparency:reduce)').matches"):
+        return
+    try:
+        # 只切换合成页面样式，不改动系统的透明度或高对比度设置。
+        js("root.dataset.material='solid'")
+        if js("getComputedStyle(document.querySelector('.card')).backdropFilter!=='none'"):
+            raise AssertionError("关闭透明效果后仍在模糊背景")
+        js("root.dataset.material='local'")
+        if not js("getComputedStyle($('nav')).backdropFilter.includes('blur')"):
+            raise AssertionError("未加载本地玻璃样式")
+    finally:
+        js("root.dataset.material=" + repr(material))
+
+
+def check_lenses(js):
+    """比较高光实际位置和目标按钮，允许网格按设备像素取整。"""
+    wait_for(lambda: js("""[...document.querySelectorAll('[data-lens]')].every(g=>{
+        if(!g.offsetWidth)return true;
+        const style=getComputedStyle(g,'::before');
+        if(style.content==='none')return true;
+        const first=g.firstElementChild.getBoundingClientRect();
+        const box=g.querySelector('[aria-current=page],[aria-pressed=true]').getBoundingClientRect();
+        const shift=new DOMMatrix(style.transform);
+        return Math.abs(first.x+shift.e-box.x)<1 && Math.abs(first.y+shift.f-box.y)<1 &&
+               Math.abs(parseFloat(style.width)-box.width)<1 && Math.abs(parseFloat(style.height)-box.height)<1
+    })"""))
+
+
+def check_interactions(hwnd, js):
+    gui, con = app.gui, app.con
+    for width in (460, 735, 1060):
+        gui.SetWindowPos(hwnd, 0, 0, 0, width, 730,
+                         con.SWP_NOACTIVATE | con.SWP_NOMOVE | con.SWP_NOZORDER)
+        client = gui.GetClientRect(hwnd)[2]
+        wait_for(lambda: js(f"Math.abs(innerWidth*devicePixelRatio-{client})<2"))
+        if not js("""(()=>{
+            const x=$('windowClose').offsetLeft,w=$('nav').offsetWidth;
+            for(const id of ['rules','events','apps','projects','home','sessions']){
+                $('go-'+id).click();
+                if(page!==id || $('windowClose').offsetLeft!==x || $('nav').offsetWidth!==w ||
+                   root.scrollWidth>root.clientWidth)return false;
+            }
+            return !document.getAnimations().some(a=>['width','height'].includes(a.transitionProperty));
+        })()"""):
+            raise AssertionError(f"{width} 像素宽度下快速切页发生偏移或溢出")
+        check_lenses(js)
+        if not js("""(()=>{
+            const link=$('sessionList').querySelector('.session-link');
+            link.focus({preventScroll:true});
+            const original=sessions;
+            sessions={...original,revision:original.revision+1,
+                      active:original.active.map(r=>({...r,activity:'计划',total:3,done:1}))};
+            showSessions();
+            const ok=link.isConnected && document.activeElement===link && !!link.querySelector('.session-ring');
+            sessions=original;
+            showSessions();
+            return ok && link.isConnected && !link.querySelector('.session-ring');
+        })()"""):
+            raise AssertionError("进度变化替换了会话按钮或丢失焦点")
+        if width == 460:
+            top = js("$('sessions').offsetTop")
+            # 写入已由测试替身拦截。连续点选，最后一项立即高亮。
+            js("[1,0,2].forEach(i=>$('modeSwitch').children[i].click())")
+            if js("choice()") != "无人值守" or js("$('sessions').offsetTop") != top:
+                raise AssertionError("改选模式未立即反馈或保存提示挤动正文")
+            wait_for(lambda: js("!writing && waiting?.mode==='无人值守'"))
+            if js("$('sessions').offsetTop") != top:
+                raise AssertionError("等待生效时正文发生偏移")
+            js("$('modeSwitch').firstElementChild.click()")
+            wait_for(lambda: js("!writing && choice()==='日常'"))
+            js("render()")
+            check_lenses(js)
+
+
 def main():
     gui, con = app.gui, app.con
     errors = []
@@ -82,7 +165,11 @@ def main():
 
         def read_status(self, since=None):
             self.calls += 1
-            return reading()
+            return dict(reading(), 自定义白名单=[])
+
+        def save_schedule(self, mode, extra):
+            time.sleep(.08)
+            return {"saved": {"mode": mode, "extra": extra}}
 
     source = Source()
     tracker = t3_sessions.Tracker()
@@ -99,8 +186,9 @@ def main():
             js = window.evaluate_js
             wait_for(lambda: js("!paused && current.更新时间 && !bad"))
             wait_for(lambda: js("sessions?.ready && sessions.active.length===1"))
+            check_material(window)
             check_title_bar(hwnd, js)
-            js("navigate('sessions')")
+            check_interactions(hwnd, js)
             wait_for(lambda: js("$('sessionList').querySelector('strong')?.textContent==='<模拟任务>'"))
             for i in range(9):
                 if i % 3 == 0 and i:
@@ -155,6 +243,7 @@ def main():
                     raise AssertionError("最大化状态不正确")
                 if not js("$('windowClose').getBoundingClientRect().right <= innerWidth && document.body.scrollWidth <= innerWidth"):
                     raise AssertionError("顶栏按钮或面板内容超出窗口宽度")
+                check_lenses(js)
             # 先让 WebView2 返回脚本执行结果，再由页面触发关闭。
             js("setTimeout(()=>$('windowClose').click(),100)")
             if not window.events.closed.wait(5):
@@ -167,13 +256,14 @@ def main():
 
     with patch.object(app, "PANEL_TITLE", "LoadGuard · 窗口恢复测试"), \
             patch.object(app.DesktopPanel, "read_status", source.read_status), \
+            patch.object(app.DesktopPanel, "save_schedule", source.save_schedule), \
             patch.object(t3_sessions, "read_runs", side_effect=lambda *_: [task.copy()]), \
             patch.object(gui, "FlashWindowEx") as flash:
         app.show_panel(check, tracker)
     if errors:
         raise errors[0]
     flash.assert_called_once()
-    print("置顶、窗口按钮及 9 次窗口恢复检查通过，首帧、暂停刷新和会话跟踪正常。")
+    print("快速切页、模式改选、会话焦点、玻璃高光、置顶、窗口按钮及 9 次窗口恢复检查通过。")
 
 
 if __name__ == "__main__":

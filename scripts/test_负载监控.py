@@ -175,6 +175,14 @@ class MonitorTests(unittest.TestCase):
         self.assertIn('rel="icon" href="data:image/svg+xml;base64,', html)
         self.assertNotIn('="brand/', html)
 
+    def test_glass_style_is_available_offline(self):
+        css = (m.PANEL.parent / "glass.css").read_text(encoding="utf-8")
+        html = m.panel_html()
+        self.assertIn(css, html)
+        self.assertNotIn('href="glass.css"', html)
+        self.assertIn('href="glass.css"', m.PANEL.read_text(encoding="utf-8"))
+        self.assertNotIn("url(", css)
+
     def test_dashboard_already_visible_keeps_window_size(self):
         with patch.object(m.gui, "FindWindow", return_value=42), \
                 patch.object(m.gui, "IsIconic", return_value=False), \
