@@ -60,6 +60,7 @@ BRAND = PANEL.parent / "brand"
 APP_ICON = BRAND / "loadguard.ico"
 PANEL_TITLE = "LoadGuard · 电脑负载与任务保护"
 STOP = r"Local\PlaywrightLoadMonitor.v1.Stop"
+PANEL_EXIT = r"Local\LoadGuard.PanelExit.v1"
 SESSION = win32ts.ProcessIdToSessionId(os.getpid())
 INTERVAL = 5
 # 静默记录。登录自启、手动启动均不弹窗、不读取机器人凭据、不外发。
@@ -653,9 +654,59 @@ def reconcile(tracked, targets, limits=frozenset(), excluded=apps.BUILTIN):
 
 
 def launch_view(action):
+    env = None
+    if action == "dashboard":
+        hwnd = gui.FindWindow(None, PANEL_TITLE)
+        if hwnd:
+            activate_panel(hwnd)
+            return
+        # 面板子进程加载期间可能已点退出。只约束托盘启动，不影响单独打开 dashboard。
+        env = dict(os.environ, LOADGUARD_TRAY_PID=str(os.getpid()))
     cmd = [str(Path(sys.executable).with_name("pythonw.exe")), "-I", "-B",
            str(Path(__file__).resolve()), action]
-    subprocess.Popen(cmd, cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW)
+    subprocess.Popen(cmd, cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW, env=env)
+
+
+def open_signal(name, access):
+    try:
+        return event.OpenEvent(access, False, name)
+    except win32api.error as exc:
+        if exc.winerror != 2:  # 仅忽略对应组件没有运行的情况。
+            raise
+        return None
+
+
+def request_exit(stop):
+    """两个进程各自清理。面板自己关闭窗口，不按标题或进程名关闭其他应用。"""
+    if stop is not None:
+        event.SetEvent(stop)
+    panel = open_signal(PANEL_EXIT, con.EVENT_MODIFY_STATE)
+    if panel is None:
+        return stop is not None
+    try:
+        event.SetEvent(panel)
+        return True
+    finally:
+        panel.Close()
+
+
+def exiting(name):
+    signal = open_signal(name, con.SYNCHRONIZE)
+    if signal is None:
+        return False
+    try:
+        return event.WaitForSingleObject(signal, 0) == event.WAIT_OBJECT_0
+    finally:
+        signal.Close()
+
+
+def wait_for_previous_exit():
+    # 快速启动不能复用正在退出的旧实例。每次检查都释放句柄，让命名事件正常消失。
+    deadline = time.monotonic() + 5
+    while exiting(STOP) or exiting(PANEL_EXIT):
+        if time.monotonic() >= deadline:
+            raise SystemExit("LoadGuard 仍在退出，请稍后再启动")
+        time.sleep(.05)
 
 
 def icon_state(level, error, optimize, adjusted):
@@ -695,40 +746,55 @@ class Tray:
             event.SetEvent(self.stop)
         return 0
 
-    def click(self, hwnd, msg, icon_id, action):
-        if action == con.WM_LBUTTONDBLCLK:
-            launch_view("dashboard")
-        if action == con.WM_RBUTTONUP:
-            menu = gui.CreatePopupMenu()
+    def menu(self):
+        menu = gui.CreatePopupMenu()
+        try:
+            gui.AppendMenu(menu, con.MF_STRING, 3, "打开 LoadGuard 面板")
+            if REMINDERS_ENABLED:
+                gui.AppendMenu(menu, con.MF_STRING, 4, "设置企业微信告警")
+            gui.AppendMenu(menu, con.MF_STRING if LOG.is_file() else con.MF_GRAYED, 1, "查看监控记录")
+            gui.AppendMenu(menu, con.MF_SEPARATOR, 0, "")
+            optimize = rescue.setting("Optimize", 1) == 1
+            gui.AppendMenu(menu, con.MF_STRING, 6, "暂停自动降载" if optimize else "恢复自动降载")
+            allow = rescue.enabled()
+            gui.AppendMenu(menu, con.MF_STRING, 5, "停用应急重启" if allow else "启用应急重启")
+            gui.AppendMenu(menu, con.MF_SEPARATOR, 0, "")
+            gui.AppendMenu(menu, con.MF_STRING, 2, "退出 LoadGuard（恢复优先级）")
             try:
-                gui.AppendMenu(menu, con.MF_STRING, 3, "打开 LoadGuard 面板")
-                if REMINDERS_ENABLED:
-                    gui.AppendMenu(menu, con.MF_STRING, 4, "设置企业微信告警")
-                gui.AppendMenu(menu, con.MF_STRING, 1, "查看监控记录")
-                optimize = rescue.setting("Optimize", 1) == 1
-                gui.AppendMenu(menu, con.MF_STRING, 6, "暂停自动降载" if optimize else "恢复自动降载")
-                allow = rescue.enabled()
-                gui.AppendMenu(menu, con.MF_STRING, 5, "停用应急重启" if allow else "启用应急重启")
-                gui.AppendMenu(menu, con.MF_STRING, 2, "恢复优先级并退出监控")
-                gui.SetForegroundWindow(hwnd)
-                choice = gui.TrackPopupMenu(menu, con.TPM_RETURNCMD | con.TPM_RIGHTBUTTON,
-                                            *gui.GetCursorPos(), 0, hwnd, None)
-                if choice == 1 and LOG.exists():
-                    os.startfile(LOG)
-                elif choice == 2:
-                    event.SetEvent(self.stop)
-                elif choice == 3:
+                gui.SetForegroundWindow(self.hwnd)
+            except gui.error:
+                pass
+            choice = gui.TrackPopupMenu(menu, con.TPM_RETURNCMD | con.TPM_RIGHTBUTTON,
+                                        *gui.GetCursorPos(), 0, self.hwnd, None)
+            gui.PostMessage(self.hwnd, con.WM_NULL, 0, 0)
+        finally:
+            gui.DestroyMenu(menu)
+        if event.WaitForSingleObject(self.stop, 0) != event.WAIT_TIMEOUT:
+            return
+        if choice == 1 and LOG.is_file():
+            os.startfile(LOG)
+        elif choice == 2:
+            request_exit(self.stop)
+        elif choice == 3:
+            launch_view("dashboard")
+        elif choice == 5:
+            rescue.remember("Enabled", int(not allow))
+            logging.info("应急重启开关 %s", not allow)
+        elif choice == 6:
+            rescue.remember("Optimize", int(not optimize))
+            logging.info("全机降载开关 %s", not optimize)
+        elif choice == 4 and REMINDERS_ENABLED:
+            launch_view("wecom")
+
+    def click(self, hwnd, msg, icon_id, action):
+        try:
+            if event.WaitForSingleObject(self.stop, 0) == event.WAIT_TIMEOUT:
+                if action == con.WM_LBUTTONDBLCLK:
                     launch_view("dashboard")
-                elif choice == 5:
-                    rescue.remember("Enabled", int(not allow))
-                    logging.info("应急重启开关 %s", not allow)
-                elif choice == 6:
-                    rescue.remember("Optimize", int(not optimize))
-                    logging.info("全机降载开关 %s", not optimize)
-                elif choice == 4 and REMINDERS_ENABLED:
-                    launch_view("wecom")
-            finally:
-                gui.DestroyMenu(menu)
+                elif action == con.WM_RBUTTONUP:
+                    self.menu()
+        except (OSError, gui.error):
+            logging.exception("托盘操作未完成")
         return 0
 
     def _icon(self, state):
@@ -780,12 +846,17 @@ class Tray:
 
 
 def wait_for_stop(stop, deadline):
-    while time.monotonic() < deadline:
-        ms = max(1, int((deadline - time.monotonic()) * 1000 + 1))
+    while True:
+        # 采样耗时超出间隔时也处理托盘消息，避免高负载下无法退出。
+        ms = max(0, int((deadline - time.monotonic()) * 1000 + 1))
         code = event.MsgWaitForMultipleObjects((stop,), False, ms, con.QS_ALLINPUT)
+        if code == event.WAIT_TIMEOUT:
+            return False
         if code == event.WAIT_OBJECT_0 or gui.PumpWaitingMessages():
             return True
-    return False
+        if time.monotonic() >= deadline:
+            # 菜单打开期间可能已过采样时间，退出后不再进行一次调度或救援核查。
+            return event.WaitForSingleObject(stop, 0) == event.WAIT_OBJECT_0
 
 
 def write_status(state, **data):
@@ -1041,7 +1112,7 @@ def session_tracker():
     return module.Tracker()
 
 
-def watch_sessions(form, tracker):
+def watch_sessions(form, tracker, exit_signal):
     from System import Action
     import winsound
 
@@ -1060,12 +1131,20 @@ def watch_sessions(form, tracker):
                     gui.FlashWindowEx(hwnd, con.FLASHW_TRAY, 3, 0)
                 if sound:
                     winsound.MessageBeep()
-            if not gui.IsIconic(hwnd):
+            if gui.IsWindowVisible(hwnd) and not gui.IsIconic(hwnd):
                 form.BeginInvoke(Action(refresh))
         except (gui.error, RuntimeError, OSError):
             pass  # 窗口可能刚刚关闭。
 
-    threading.Thread(target=tracker.watch, args=(notify,), name="T3Sessions", daemon=True).start()
+    def wait(seconds):
+        # 复用会话线程原本的休眠，即使面板隐藏或 T3 离线，也能立即唤醒并正常关闭。
+        if event.WaitForSingleObject(exit_signal, seconds * 1000) == event.WAIT_TIMEOUT:
+            return False
+        if not form.IsDisposed and not form.Disposing:
+            form.BeginInvoke(Action(form.Close))
+        return True
+
+    threading.Thread(target=tracker.watch, args=(notify, wait), name="T3Sessions", daemon=True).start()
 
 
 def panel_html():
@@ -1166,8 +1245,24 @@ def show_panel(check=None, tracker=None):
         if hwnd:
             activate_panel(hwnd)
             return
-        if tracker is None:
-            tracker = session_tracker()
+    # 在初始化 WebView2 前开始接收退出请求。独立测试窗口不参与本机工具的退出。
+    exit_signal = event.CreateEvent(None, True, False, None if check else PANEL_EXIT)
+    if not check and win32api.GetLastError() == 183:
+        # 另一次打开已进入 WebView 初始化，尚未创建可查找的窗口。
+        exit_signal.Close()
+        return
+    owner = os.environ.pop("LOADGUARD_TRAY_PID", None)
+    if owner and not check:
+        try:
+            tray = gui.FindWindow("PlaywrightLoadMonitor", None)
+            running = tray and str(proc.GetWindowThreadProcessId(tray)[1]) == owner and not exiting(STOP)
+        except gui.error:
+            running = False
+        if not running:
+            exit_signal.Close()
+            return
+    if not check and tracker is None:
+        tracker = session_tracker()
     import webview
     html = panel_html()
     ct.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LoadGuard.Desktop")
@@ -1177,7 +1272,7 @@ def show_panel(check=None, tracker=None):
                                 height=800, min_size=(430, 540), hidden=bool(check), focus=not check)
     win.events.before_show += lambda: prepare_panel(win, api)
     if tracker is not None:
-        win.events.before_show += lambda: watch_sessions(win.native, tracker)
+        win.events.before_show += lambda: watch_sessions(win.native, tracker, exit_signal)
     try:
         webview.start(check, win if check else None, gui="edgechromium", http_server=False, private_mode=True,
                       icon=str(APP_ICON) if APP_ICON.is_file() else None)
@@ -1221,12 +1316,16 @@ def main():
         finally:
             stop.Close()
         return
-    try:
-        stop = event.OpenEvent(con.EVENT_MODIFY_STATE, False, STOP)
-    except win32api.error as ex:
-        if ex.winerror != 2:
-            raise
-        stop = None
+    if args.action == "start":
+        wait_for_previous_exit()
+    stop = open_signal(STOP, con.EVENT_MODIFY_STATE)
+    if args.action == "stop":
+        try:
+            print("已请求恢复优先级并退出 LoadGuard" if request_exit(stop) else "LoadGuard 未运行")
+        finally:
+            if stop is not None:
+                stop.Close()
+        return
     if args.action == "start" and not stop:
         cmd = [str(Path(sys.executable).with_name("pythonw.exe")), "-I", "-B", str(Path(__file__).resolve()), "run"]
         if args.source:
@@ -1243,10 +1342,7 @@ def main():
     if not stop:
         print("监控未运行")
         return
-    if args.action == "stop":
-        event.SetEvent(stop)
-        print("已请求恢复优先级并退出")
-    elif STATUS.exists():
+    if STATUS.exists():
         state = PanelData().read_status()
         if state.get("应用排行"):
             state["应用排行"].sort(key=lambda a: (bool(a["已降载"]), max(a["CPU"] or 0, a["GPU"] or 0)), reverse=True)

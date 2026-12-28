@@ -174,7 +174,8 @@ class Tracker:
             self.active, self.ready, self.error = current, True, ""
             return bool(fresh)
 
-    def watch(self, notify):
+    def watch(self, notify, wait=None):
+        wait = wait or self._stop.wait
         last = -1
         while not self._stop.is_set():
             fresh = self.poll()
@@ -182,7 +183,8 @@ class Tracker:
             if state["revision"] != last and not self._stop.is_set():
                 last = state["revision"]
                 notify(fresh, state["sound"])
-            self._stop.wait(3 if not state["error"] else 12)
+            if self._stop.is_set() or wait(3 if not state["error"] else 12):
+                break
 
     def stop(self):
         self._stop.set()
