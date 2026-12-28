@@ -8,6 +8,9 @@
 *{box-sizing:border-box}
 html,body{margin:0;font:14px/1.5 var(--font-sans,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif);color:var(--ink);font-variant-numeric:tabular-nums}
 html:not([data-mode=snapshot]){background:var(--bg);scrollbar-gutter:stable}
+/* 桌面端将滚动槽放在内容层内。固定的玻璃底图仍铺满整个窗口，包括滚动条下方。 */
+html[data-mode=desktop]{overflow:hidden;scrollbar-gutter:auto}
+html[data-mode=desktop] body{height:100vh;overflow:auto;scrollbar-gutter:stable;scrollbar-width:inherit;scroll-padding-top:inherit}
 button{border:0;background:none;cursor:pointer;font:inherit;color:inherit;padding:0}
 button:focus-visible,summary:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 button:hover{filter:brightness(.93)}button:active{opacity:.8}
@@ -195,7 +198,12 @@ html[data-frame=custom]{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,v
 .window-key .ic{width:17px;height:17px;stroke-width:1.7}
 .window-key:hover{background:var(--card-bg);color:var(--ink);filter:none}
 #windowClose:hover{background:#c43145;color:white}
-#windowPin{width:32px}
+#windowPin,#windowDock{width:32px}
+#windowDock{height:32px;border-radius:50%;color:var(--aqua);background:color-mix(in srgb,var(--aqua) 11%,transparent)}
+#windowDock:hover{background:color-mix(in srgb,var(--aqua) 22%,transparent)}
+#windowDock .ic{width:19px;height:19px;stroke-width:2}
+#windowDock[data-edge=left] .ic{transform:scaleX(-1)}
+@media(max-width:380px){#windowBar #wordmark{display:none}.window-key{width:32px}}
 #windowPin .ic{width:19px;height:19px;transition:transform .15s}
 #windowPin[aria-pressed=false] .ic{transform:rotate(36deg)}
 #windowPin[aria-pressed=true]{background:var(--chip);color:var(--blue)}
@@ -226,6 +234,7 @@ html[data-frame=custom]{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,v
 <div id="windowBar" hidden>
 <div id="resizeTop" aria-hidden="true"></div>
 <div id="windowActions" role="group" aria-label="窗口控制">
+<button id="windowDock" class="window-key" data-icon="dock" aria-label="靠边收起" title="靠边收起" hidden></button>
 <button id="windowPin" class="window-key" data-icon="pin" aria-pressed="false" aria-label="窗口置顶" title="窗口置顶"></button>
 <span class="divider"></span>
 <button id="windowMin" class="window-key" data-icon="minimize" aria-label="最小化" title="最小化"></button>
@@ -315,6 +324,7 @@ const root=document.documentElement, mode=root.dataset.mode, snapshot=mode==='sn
 const $=id=>document.getElementById(id);
 // 24 单位网格，轮廓、浅色面和实色细节分层，随当前主题着色。
 const icons={
+ dock:['M19 4v16M3 12h12M10 7l5 5-5 5'],
  pin:['M7 3.5h10l-1.5 2v5l3 3v1h-13v-1l3-3v-5ZM12 14.5V21','M7 3.5h10l-1.5 2v5l3 3v1h-13v-1l3-3v-5Z'],
  minimize:['M5 12h14'],
  maximize:['M7 5h10q2 0 2 2v10q0 2-2 2H7q-2 0-2-2V7q0-2 2-2Z'],
@@ -364,9 +374,10 @@ function placeLens(group,index){
  group.dataset.lens=group.dataset.lens?'move':'still';
  group.style.setProperty('--index',index);
 }
+const pageScroll=desktop?document.body:document.scrollingElement;
 if(!snapshot){
  matchMedia('(max-width:680px)').addEventListener('change',()=>$('nav').dataset.lens='still');
- if(desktop)window.addEventListener('scroll',()=>$('windowBar').classList.toggle('scrolled',scrollY>0),{passive:true});
+ if(desktop)pageScroll.addEventListener('scroll',()=>$('windowBar').classList.toggle('scrolled',pageScroll.scrollTop>0),{passive:true});
 }
 function press(container,selected){
  const el=$(container);
@@ -420,7 +431,7 @@ function windowState(flags){
    $('windowBar').hidden=false;
    wideBar.addEventListener('change',arrangeBar);
    arrangeBar();
-  }else $('tools').append(pin);
+  }else $('tools').append($('windowDock'),pin);
  }
  pin.setAttribute('aria-pressed',String(pinned));
  pin.title=pinned?'取消置顶':'窗口置顶';
@@ -431,6 +442,7 @@ function windowState(flags){
 }
 if(desktop){
  const action=name=>window.pywebview?.api?.window_action(name);
+ $('windowDock').onclick=()=>action('dock');
  $('windowPin').onclick=()=>action('pin');
  $('windowMin').onclick=()=>action('minimize');
  $('windowMax').onclick=()=>action('maximize');
@@ -509,9 +521,9 @@ $('customItems').onclick=e=>{
 };
 
 function navigate(id){
- const scroll=window.scrollY!==0;
+ const scroll=pageScroll.scrollTop!==0;
  if(page===id&&$('go-'+id).getAttribute('aria-current')==='page'){
-  if(scroll)window.scrollTo(0,0);
+  if(scroll)pageScroll.scrollTop=0;
   return;
  }
  page=id;
@@ -523,7 +535,7 @@ function navigate(id){
  placeLens($('nav'),Object.keys(pages).indexOf(id));
  if(desktop)showSessions();
  render();
- if(scroll)window.scrollTo(0,0);
+ if(scroll)pageScroll.scrollTop=0;
 }
 for(const id in pages){
  const button=document.createElement('button');
@@ -925,9 +937,9 @@ function apply(s){
  }
  historyRows=rows;current=s;failure='';render();
 }
-let minimized=false,paused=document.hidden;
+let minimized=false,docked=false,paused=document.hidden;
 function syncVisibility(){
- const hidden=minimized||document.hidden;
+ const hidden=minimized||docked||document.hidden;
  if(hidden===paused)return;
  paused=hidden;
  if(paused){
@@ -979,6 +991,18 @@ else{
  document.addEventListener('visibilitychange',syncVisibility);
  if(desktop){
   window.chrome?.webview?.addEventListener('message',({data})=>{
+   if(data==='loadguard:edge:left'||data==='loadguard:edge:right'){
+    const button=$('windowDock'),left=data.endsWith('left');
+    button.hidden=false;
+    button.dataset.edge=left?'left':'right';
+    button.title='收至'+(left?'左':'右')+'侧 · 悬停预览，单击展开，双击回原位';
+    return;
+   }
+   if(data==='loadguard:dock'||data==='loadguard:undock'){
+    docked=data==='loadguard:dock';
+    syncVisibility();
+    return;
+   }
    if(typeof data==='string'&&/^loadguard:material:(glass|local|solid)$/.test(data)){
     root.dataset.material=data.split(':')[2];return
    }

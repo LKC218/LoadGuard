@@ -122,7 +122,7 @@ def check_interactions(hwnd, js):
             for(const id of ['rules','events','apps','projects','home','sessions']){
                 $('go-'+id).click();
                 if(page!==id || $('windowClose').offsetLeft!==x || $('nav').offsetWidth!==w ||
-                   root.scrollWidth>root.clientWidth)return false;
+                   root.scrollWidth>root.clientWidth || document.body.scrollWidth>document.body.clientWidth)return false;
             }
             return !document.getAnimations().some(a=>['width','height'].includes(a.transitionProperty));
         })()"""):
@@ -142,6 +142,12 @@ def check_interactions(hwnd, js):
         })()"""):
             raise AssertionError("进度变化替换了会话按钮或丢失焦点")
         if width == 460:
+            js("navigate('home');document.body.scrollTop=120")
+            wait_for(lambda: js("document.body.scrollTop>0 && $('windowBar').classList.contains('scrolled')"))
+            if js("$('windowBar').getBoundingClientRect().top") != 0:
+                raise AssertionError("长页面滚动时顶栏移出窗口")
+            js("navigate('sessions')")
+            wait_for(lambda: js("document.body.scrollTop===0 && !$('windowBar').classList.contains('scrolled')"))
             top = js("$('sessions').offsetTop")
             # 写入已由测试替身拦截。连续点选，最后一项立即高亮。
             js("[1,0,2].forEach(i=>$('modeSwitch').children[i].click())")

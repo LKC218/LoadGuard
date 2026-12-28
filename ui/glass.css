@@ -103,7 +103,7 @@
     border:0;
   }
   & #windowBar.scrolled {
-    background:var(--bar);backdrop-filter:blur(16px) saturate(135%);
+    background:color-mix(in srgb,var(--bg) 82%,var(--bar));backdrop-filter:blur(16px) saturate(135%);
     box-shadow:0 1px var(--edge),0 3px 16px #10254c0a;
   }
   /* 拖动窗口跨过布局断点时，先保留窗口按钮的位置，再将工具行移到正文上方。 */

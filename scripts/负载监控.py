@@ -1083,6 +1083,12 @@ def panel_html():
 
 def activate_panel(hwnd):
     """只还原最小化的窗口，重复打开时保留原来的最大化状态。"""
+    if gui.IsWindow(hwnd):
+        # 隐藏的主窗仍持有会话和原始尺寸。托盘、快捷方式都让原进程自行还原。
+        try:
+            gui.PostMessage(hwnd, gui.RegisterWindowMessage("LoadGuard.ShowPanel.1"), 0, 0)
+        except gui.error:
+            pass
     if gui.IsIconic(hwnd):
         flags = gui.GetWindowPlacement(hwnd)[0]
         gui.ShowWindow(hwnd, con.SW_SHOWMAXIMIZED if flags & con.WPF_RESTORETOMAXIMIZED else con.SW_RESTORE)
@@ -1145,6 +1151,12 @@ def prepare_panel(window, api):
     module = util.module_from_spec(spec)
     spec.loader.exec_module(module)
     api._frame = module.WindowFrame(form)
+    if isinstance(api, DesktopPanel):
+        spec = util.spec_from_file_location("edge_dock", Path(__file__).with_name("edge_dock.py"))
+        dock = util.module_from_spec(spec)
+        spec.loader.exec_module(dock)
+        api._frame.dock = dock.EdgeDock(api._frame, api.read_sessions, STATUS,
+                                       ROOT / ".local" / "edge-dock.json", APP_ICON)
     fit()
 
 

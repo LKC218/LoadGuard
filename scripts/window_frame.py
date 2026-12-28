@@ -1,6 +1,7 @@
 """LoadGuard 桌面顶栏。保留 Windows 的窗口样式、工作区和原生拖动行为。"""
 import ctypes as ct
 from ctypes import wintypes as wt
+import logging
 import sys
 import winreg
 
@@ -85,6 +86,7 @@ class WindowFrame:
         self.form = form
         self.hwnd = form.Handle.ToInt64()
         self.custom = False
+        self.dock = None
         self.last = None
         self._caption = 0
         self._positioning = False
@@ -94,7 +96,8 @@ class WindowFrame:
         self._refresh_material = Action(self._material)
         self._material()
         # 在 WinForms 第一次 Show 之前更新边框，避免启动时闪过系统标题栏。
-        if install(self.hwnd, self._callback, 1, 0):
+        self.installed = bool(install(self.hwnd, self._callback, 1, 0))
+        if self.installed:
             self.custom = True
             self._refresh_frame()
         view = form.webview
@@ -138,13 +141,42 @@ class WindowFrame:
             core.WindowCloseRequested += self._close
         except Exception:
             # 旧版 WebView2 没有原生拖动区域时恢复系统标题栏，置顶仍可用。
-            remove(self.hwnd, self._callback, 1)
             self.custom = False
             self._refresh_frame()
 
+    def maximized(self):
+        return bool(zoomed(self.hwnd))
+
+    def create_tab(self):
+        styles = con.WS_EX_TOOLWINDOW | con.WS_EX_NOACTIVATE | con.WS_EX_TOPMOST | con.WS_EX_LAYERED
+        hwnd = gui.CreateWindowEx(styles, "STATIC", "LoadGuard · 贴边收纳", con.WS_POPUP,
+                                  0, 0, 32, 98, 0, 0, 0, None)
+        if not install(hwnd, self._callback, 2, 0):
+            gui.DestroyWindow(hwnd)
+            raise OSError("无法创建收纳边条")
+        return hwnd
+
     def _proc(self, hwnd, msg, wparam, lparam, key, _):
+        if self.dock is not None:
+            try:
+                if key == 2:
+                    result = self.dock.tab_message(msg, wparam, lparam)
+                else:
+                    result = self.dock.message(msg, wparam, lparam)
+                    if msg == con.WM_NCDESTROY:
+                        self.dock.dispose()
+                if result is not None:
+                    return result
+            except Exception:
+                logging.exception("贴边窗口消息处理失败")
+        if msg == con.WM_NCDESTROY:
+            remove(hwnd, self._callback, key)
+        if key == 2:
+            return forward(hwnd, msg, wparam, lparam)
         if msg == con.WM_SETTINGCHANGE and not self.form.Disposing:
             self.form.BeginInvoke(self._refresh_material)
+        if not self.custom:
+            return forward(hwnd, msg, wparam, lparam)
         if msg == con.WM_NCCALCSIZE and lparam:
             # 两种 WM_NCCALCSIZE 的首字段都是客户区 RECT。其余三边交给系统。
             rect = wt.RECT.from_address(lparam)
@@ -171,14 +203,14 @@ class WindowFrame:
                 x, y, right, bottom = gui.GetWindowRect(hwnd)
                 if pos.cx == right - x and pos.cy == bottom - y + self._caption:
                     pos.cy = bottom - y
-        if msg == con.WM_NCDESTROY:
-            remove(hwnd, self._callback, key)
         return forward(hwnd, msg, wparam, lparam)
 
     def _ready(self, *_):
         self.last = None
         self._sync()
         self._material()
+        if self.dock and self.installed:
+            self.dock.direction(force=True)
 
     def _sync(self, *_):
         if self.form.Disposing or self.form.IsDisposed or gui.IsIconic(self.hwnd):
@@ -201,7 +233,10 @@ class WindowFrame:
 
     def send(self, action):
         """页面只能控制当前窗口。窗口句柄和系统命令全部在本机确定。"""
-        if action in ("dark", "light"):
+        if action == "dock" and self.dock and self.installed:
+            from System import Action
+            self.form.BeginInvoke(Action(self.dock.collapse))
+        elif action in ("dark", "light"):
             self._dark = action == "dark"
             self.form.BeginInvoke(self._refresh_material)
         elif action == "pin":
