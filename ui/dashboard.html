@@ -7,10 +7,10 @@
 :root[data-mode=snapshot]{--bg:var(--background);--card-bg:var(--card);--ink:var(--foreground);--sub:var(--muted-foreground);--borderline:var(--border);--soft:var(--secondary);--blue:var(--chart-1);--good:var(--success);--warm:var(--warning);--bad:var(--destructive);--purple:var(--chart-4);--aqua:var(--chart-2);--gold:var(--chart-3);--chip:color-mix(in srgb,var(--blue) 16%,transparent);--round:var(--radius)}
 *{box-sizing:border-box}
 html,body{margin:0;font:14px/1.5 var(--font-sans,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif);color:var(--ink);font-variant-numeric:tabular-nums}
-html:not([data-mode=snapshot]){background:var(--bg)}
+html:not([data-mode=snapshot]){background:var(--bg);scrollbar-gutter:stable}
 button{border:0;background:none;cursor:pointer;font:inherit;color:inherit;padding:0}
 button:focus-visible,summary:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
-button:hover{filter:brightness(.93)}button:active{transform:translateY(1px)}
+button:hover{filter:brightness(.93)}button:active{opacity:.8}
 h1,h2,h3,p{margin:0}h1{font-size:23px;font-weight:650;letter-spacing:.2px}h2{font-size:16px;font-weight:650}small,.sub{font-size:12px;color:var(--sub)}strong{font-weight:650}
 svg.ic{display:inline-block;vertical-align:middle;width:20px;height:20px;stroke:currentColor;fill:none;stroke-linejoin:round;stroke-linecap:round;stroke-width:1.8;flex:none}
 [hidden]{display:none!important}
@@ -40,7 +40,9 @@ main{min-width:0;padding:14px 22px 15px 12px}
 header{min-height:42px;margin-bottom:11px}
 .tool{display:grid;place-items:center;border-radius:13px;width:35px;height:35px;color:var(--sub);background:var(--card-bg)}
 .tool:hover{background:var(--soft);color:var(--ink)}
-#statusline{display:flex;gap:7px;align-items:center;margin-right:6px;font-size:12px;color:var(--sub)}
+#statusline{display:grid;column-gap:7px;align-items:center;margin-right:6px;font-size:12px;color:var(--sub)}
+#time,#modeHint{grid-area:1/2;white-space:nowrap}
+#modeHint:not(:empty)+#time{visibility:hidden}
 .signal{width:7px;height:7px;border-radius:50%;background:var(--good)}
 #filebar{border-radius:16px;padding:14px 16px;background:var(--card-bg);margin-bottom:12px}
 .fill,.text{border-radius:24px;padding:8px 16px;background:var(--blue);color:var(--bg);font-weight:600;font-size:13px}
@@ -146,7 +148,7 @@ header{min-height:42px;margin-bottom:11px}
 #customItems .ic{width:15px;height:15px;stroke-width:2.5}
 #scheduleMessage{display:block;color:var(--warm);margin-top:5px}
 @media(max-width:850px){#modeSwitch button{padding:5px 10px}#modeSwitch .ic{display:none}#modeGroup{gap:8px}}
-@media(max-width:680px){header{flex-wrap:wrap;gap:6px}#modeGroup{display:contents}#modeSwitch{order:3;width:100%}#modeSwitch button{flex:1;justify-content:center}#modeSwitch .ic{display:block}#modeHint{order:4}#programs>div{grid-template-columns:1fr;gap:1px}}
+@media(max-width:680px){header{flex-wrap:wrap;gap:6px}#modeGroup{display:contents}#modeSwitch{order:3;width:100%}#modeSwitch button{flex:1;justify-content:center}#modeSwitch .ic{display:block}#programs>div{grid-template-columns:1fr;gap:1px}}
 @media(max-width:350px){#modeSwitch .ic{display:none}nav .slot{width:42px}#logo{width:27px;height:27px}}
 #go-sessions{position:relative}
 #sessionBadge{position:absolute;right:12px;top:50%;transform:translateY(-50%);min-width:20px;padding:1px 5px;border-radius:12px;font-size:11px;background:var(--blue);color:var(--card-bg)}
@@ -171,7 +173,7 @@ header{min-height:42px;margin-bottom:11px}
 .session-link strong,.session-link small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .session-link strong{color:var(--ink);font-size:14px}
 .session-link small{margin-top:3px}
-.session-detail{font-size:12px;text-align:right;color:var(--tone);font-weight:600}
+.session-detail{min-width:68px;font-size:12px;text-align:right;color:var(--tone);font-weight:600}
 .session-detail time{display:block;color:var(--sub);font-weight:400;margin-top:3px}
 .session-dismiss{color:var(--sub);padding:7px;border-radius:50%}
 .session-dismiss .ic{width:16px;height:16px}
@@ -235,8 +237,8 @@ html[data-frame=custom]{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,v
 <main>
 <header class="between"><div id="modeGroup"><h1 id="title">概览</h1>
 <div id="modeSwitch" class="seg" role="group" aria-label="调度模式"><button><span data-icon="sun"></span>日常</button><button><span data-icon="render"></span>渲染</button><button><span data-icon="unattended"></span>无人值守</button></div>
-<span id="modeHint" role="status"></span></div><div id="tools" class="flex">
-<div id="statusline"><i class="signal"></i><span id="time">连接中</span></div>
+</div><div id="tools" class="flex">
+<div id="statusline"><i class="signal"></i><span id="modeHint" role="status"></span><span id="time">连接中</span></div>
 <button class="tool" id="refresh" title="立即刷新" aria-label="立即刷新" data-icon="refresh"></button>
 <button class="tool" id="theme" title="切换明暗主题" aria-label="切换明暗主题" data-icon="moon"></button>
 </div></header>
@@ -439,16 +441,16 @@ if(desktop){
 }
 const schedules=['日常','渲染','无人值守'];
 const tips=['优先保持前台操作流畅。','优先给渲染让出资源，较早调低其他后台任务的优先级。','允许持续满载，仅在内存接近极限时降载。'];
-let waiting=null,writing=false,feedback='';
-const choice=()=>waiting?.mode||current.调度模式||'日常';
+let waiting=null,writing=false,requestedMode=null,feedback='';
+const choice=()=>requestedMode||waiting?.mode||current.调度模式||'日常';
 const additions=()=>waiting?.extra||current.自定义白名单||[];
 function scheduleControls(){
  const ix=schedules.indexOf(choice());
  const managed=desktop&&Boolean(current.调度模式)&&!bad;
  press('modeSwitch',ix);
  Array.from($('modeSwitch').children).forEach((button,i)=>{
-  button.disabled=!managed||writing||!!waiting;
-  button.title=tips[i]+(desktop?'':' 请在桌面面板修改设置。');
+  button.disabled=!managed;
+  if(!button.title)button.title=tips[i]+(desktop?'':' 请在桌面面板修改设置。');
  });
  label('modeHint',writing?'保存中':waiting?'等待生效':'');
  if(page!=='rules')return;
@@ -464,23 +466,32 @@ function scheduleControls(){
  $('exe').disabled=$('newEntry').querySelector('button').disabled=!managed||writing||!!waiting;
  markup('customItems',names.map((n,i)=>'<span class="tag">'+esc(n)+(desktop?
   '<button data-index="'+i+'" aria-label="移除第 '+(i+1)+' 个自定义进程" '+(!managed||writing||waiting?'disabled':'')+'>'+icon('close')+'</button>':'')+'</span>').join(''));
- label('scheduleMessage',feedback||(!desktop?'浏览器和快照只读，请在桌面面板修改。':waiting?'已保存，下一次采样生效。':''));
+ label('scheduleMessage',feedback||(!desktop?'浏览器和快照只读，请在桌面面板修改。':''));
 }
-async function saveSchedule(name,extra){
- if(!desktop||bad||writing||waiting||!current.调度模式)return;
+async function saveSchedule(name,extra,modeOnly=false){
+ if(!desktop||bad||!current.调度模式)return;
+ // 模式可以连续改选。串行写入，保留最新选择，白名单始终沿用已保存的版本。
+ if(modeOnly)requestedMode=name;
+ else if(writing||waiting)return;
+ if(writing){scheduleControls();return}
  writing=true;feedback='';scheduleControls();
  try{
-  const result=await window.pywebview.api.save_schedule(name,extra);
-  if(!result.saved)throw new Error(result.error||'未能保存');
-  waiting=result.saved;
-  $('exe').value='';
+  for(;;){
+   const result=await window.pywebview.api.save_schedule(name,extra);
+   if(!result.saved)throw new Error(result.error||'未能保存');
+   waiting=result.saved;
+   if(!modeOnly)$('exe').value='';
+   if(!requestedMode||requestedMode===name)break;
+   name=requestedMode;
+   extra=waiting.extra;
+  }
  }catch(err){
   feedback=err.message||'未能保存设置';
   if(page!=='rules')navigate('rules');
- }finally{writing=false;scheduleControls()}
+ }finally{writing=false;requestedMode=null;scheduleControls()}
 }
 Array.from($('modeSwitch').children).forEach((button,i)=>button.onclick=()=>{
- if(schedules[i]!==choice())saveSchedule(schedules[i],additions());
+ if(schedules[i]!==choice())saveSchedule(schedules[i],additions(),true);
 });
 $('newEntry').onsubmit=e=>{
  e.preventDefault();
@@ -537,40 +548,63 @@ function tickSessions(){
   put(time,num(seconds)?duration(Math.max(0,seconds)):'—');
  }
 }
-function sessionRow(row,done){
+function sessionRow(run,done){
  const line=document.createElement('div'),link=document.createElement('button');
- const wait=row.activity?.startsWith('等你');
- line.className='session-row'+(wait?' wait':'');
+ line.className='session-row';
  link.className='session-link';
- link.dataset.run=row.run;
- const title=row.title||'未命名会话';
- const stamp=done?row.ended:row.started;
- link.title=[title,row.project,row.step,(done?'完成于 ':'开始于 ')+new Date(stamp).toLocaleString('zh-CN'),'点击打开原会话'].filter(Boolean).join('\n');
+ link.dataset.run=run;
  link.innerHTML='<span class="session-icon" aria-hidden="true"></span><span><strong></strong><small></small></span><span class="session-detail"><span></span><time></time></span>';
- link.querySelector('strong').textContent=title;
- link.querySelector('small').textContent=[row.project,row.step].filter(Boolean).join(' · ');
- const glyph=link.firstElementChild;
- let activity=done?'已完成':row.activity;
- if(row.total>0){
-  activity='计划 '+row.done+'/'+row.total;
-  glyph.innerHTML='<svg class="session-ring" viewBox="0 0 28 28"><circle cx="14" cy="14" r="11" opacity=".18"/><circle cx="14" cy="14" r="11" pathLength="100"/></svg>';
-  glyph.firstChild.lastChild.setAttribute('stroke-dasharray',100*row.done/row.total+' 100');
- }else glyph.innerHTML=icon(done?'complete':wait?'sessions':sessionIcons[activity]||'clock');
- link.querySelector('.session-detail span').textContent=activity;
- const time=link.querySelector('time');
- time.dateTime=stamp;
- if(done)time.textContent=new Date(stamp).toTimeString().slice(0,5);
- link.onclick=()=>sessionRequest('open_session',row.run);
+ link.onclick=()=>sessionRequest('open_session',run);
  line.append(link);
  if(done){
   const close=document.createElement('button');
   close.className='session-dismiss';close.title='移除这条提醒';
   close.setAttribute('aria-label','移除完成提醒');
   close.innerHTML=icon('close');
-  close.onclick=()=>sessionRequest('dismiss_session',row.run);
+  close.onclick=()=>sessionRequest('dismiss_session',run);
   line.append(close);
  }
  return line;
+}
+function updateSession(line,row,done){
+ const previous=line.session;
+ line.session=row;
+ const link=line.firstElementChild,stamp=done?row.ended:row.started;
+ if(!previous||previous.title!==row.title||previous.project!==row.project||previous.step!==row.step||
+    stamp!==(done?previous.ended:previous.started)){
+  const title=row.title||'未命名会话',date=new Date(stamp);
+  const local=date.getFullYear()+'/'+(date.getMonth()+1)+'/'+date.getDate()+' '+date.toTimeString().slice(0,8);
+  link.title=[title,row.project,row.step,(done?'完成于 ':'开始于 ')+local,'点击打开原会话'].filter(Boolean).join('\n');
+  put(link.querySelector('strong'),title);
+  put(link.querySelector('small'),[row.project,row.step].filter(Boolean).join(' · '));
+  const time=link.querySelector('time');
+  time.dateTime=stamp;
+  if(done)put(time,date.toTimeString().slice(0,5));
+ }
+ if(previous&&previous.activity===row.activity&&previous.done===row.done&&previous.total===row.total)return;
+ const glyph=link.firstElementChild,wait=row.activity?.startsWith('等你');
+ line.classList.toggle('wait',!!wait);
+ let activity=done?'已完成':row.activity;
+ if(row.total>0){
+  activity='计划 '+row.done+'/'+row.total;
+  if(!previous?.total)glyph.innerHTML='<svg class="session-ring" viewBox="0 0 28 28"><circle cx="14" cy="14" r="11" opacity=".18"/><circle cx="14" cy="14" r="11" pathLength="100"/></svg>';
+  glyph.firstChild.lastChild.setAttribute('stroke-dasharray',100*row.done/row.total+' 100');
+ }else glyph.innerHTML=icon(done?'complete':wait?'sessions':sessionIcons[activity]||'clock');
+ put(link.querySelector('.session-detail span'),activity);
+}
+// 按轮次复用按钮，避免按下鼠标后、松开之前的会话刷新打断点击。
+function syncRows(list,rows,done){
+ const existing=new Map([...list.children].map(line=>[line.session.run,line]));
+ const lines=rows.map(row=>{
+  const line=existing.get(row.run)||sessionRow(row.run,done);
+  existing.delete(row.run);
+  updateSession(line,row,done);
+  return line;
+ });
+ for(const removed of existing.values())removed.remove();
+ lines.forEach((line,i)=>{
+  if(line!==list.children[i])list.insertBefore(line,list.children[i]||null);
+ });
 }
 function showSessions(){
  clearInterval(sessionTimer);
@@ -590,13 +624,13 @@ function showSessions(){
   $('sessionSound').setAttribute('aria-checked',String(sound));
   $('sessionRecent').hidden=!recent.length;
   $('sessionEmpty').hidden=!!active.length||!!error;
-  if(ready)$('sessionEmpty').innerHTML='当前没有执行中的会话<small>新任务开始后会自动显示</small>';
+  if(ready)markup('sessionEmpty','当前没有执行中的会话<small>新任务开始后会自动显示</small>');
   const focus=document.activeElement?.dataset.run;
-  const fresh=recent.length&&![...$('sessionAlerts').querySelectorAll('.session-link')].some(el=>el.dataset.run===recent[0].run);
-  $('sessionAlerts').replaceChildren(...recent.map(r=>sessionRow(r,true)));
-  $('sessionList').replaceChildren(...active.map(r=>sessionRow(r,false)));
-  if(focus)[...$('sessions').querySelectorAll('.session-link')].find(el=>el.dataset.run===focus)?.focus({preventScroll:true});
-  if(fresh)window.scrollTo(0,0);
+  syncRows($('sessionAlerts'),recent,true);
+  syncRows($('sessionList'),active,false);
+  if(focus&&document.activeElement?.dataset.run!==focus){
+   [...$('sessions').querySelectorAll('.session-link')].find(el=>el.dataset.run===focus)?.focus({preventScroll:true});
+  }
  }
  if(active.length&&!error){tickSessions();sessionTimer=setInterval(tickSessions,1000)}
 }
@@ -688,10 +722,8 @@ chart.innerHTML=gradient('wash','var(--tone)')+'<g id="grid" font-size="11" fill
 let points=[],lastWidth=0;
 const hhmm=t=>new Date(t).toTimeString().slice(0,minutes===1?8:5);
 function hideTip(){$('mark').hidden=$('tip').hidden=true}
-function draw(){
- if(page!=='home')return;
- const width=plot.clientWidth;
- if(!width)return;
+function draw(width=lastWidth){
+ if(page!=='home'||!width)return;
  lastWidth=width; hideTip();
  const [,name,unit,,tone,baseLimit]=metrics[selected];
  const limit=current.调度模式==='无人值守'?[null,null,2,92][selected]:current.调度模式==='渲染'?[70,80,3,85][selected]:baseLimit;
@@ -740,7 +772,8 @@ plot.onpointermove=e=>{
 };
 plot.onpointerleave=plot.onpointercancel=hideTip;
 new ResizeObserver(entries=>{
- if(page==='home'&&Math.round(entries[0].contentRect.width)!==lastWidth)draw();
+ const width=Math.round(entries[0].contentRect.width);
+ if(width!==lastWidth)draw(width);
 }).observe(plot);
 function row(glyph,tone,title,desc='',after=''){
  return '<div class="item" style="--symbol:var(--'+tone+')"><span class="tile">'+icon(glyph)+'</span><div class="info"><strong>'+esc(title)+'</strong>'+
