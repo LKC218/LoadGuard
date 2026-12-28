@@ -181,8 +181,54 @@ header{min-height:42px;margin-bottom:11px}
 #sessionEmpty small{display:block;margin-top:4px}
 @media(max-width:570px){.session-link{padding:10px 0;gap:9px}.session-icon{width:33px;height:33px;border-radius:12px}.session-dismiss{padding:5px}}
 @media(min-width:681px) and (max-width:959px) and (max-height:570px){html[data-mode=desktop] nav{gap:8px}}
+/* 桌面窗口沿用面板的背景、主题和品牌。只把非交互区域交给 Windows 拖动。 */
+html[data-frame=custom]{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--sub) 46%,var(--bg)) var(--bg);scroll-padding-top:48px}
+#windowBar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;height:44px;padding:4px 7px 0 15px;background:var(--bg);user-select:none;-webkit-app-region:drag}
+#windowBar #brand{gap:7px}
+#windowBar #logo{width:27px;height:27px}
+#windowBar #wordmark{display:block;font-size:16px;letter-spacing:-.55px}
+#windowActions{display:flex;margin-left:auto;align-items:center;gap:2px}
+#windowBar button,#windowActions,#windowBar #modeSwitch,#windowBar #tools,#resizeTop{-webkit-app-region:no-drag}
+.window-key{width:39px;height:30px;display:grid;place-items:center;color:var(--sub);border-radius:10px}
+.window-key .ic{width:17px;height:17px;stroke-width:1.7}
+.window-key:hover{background:var(--card-bg);color:var(--ink);filter:none}
+#windowClose:hover{background:#c43145;color:white}
+#windowPin{width:32px}
+#windowPin .ic{width:19px;height:19px;transition:transform .15s}
+#windowPin[aria-pressed=false] .ic{transform:rotate(36deg)}
+#windowPin[aria-pressed=true]{background:var(--chip);color:var(--blue)}
+#windowPin[aria-pressed=true] .ic path:first-child{fill:currentColor;opacity:.25}
+#windowActions .divider{height:16px;width:1px;margin:0 6px;background:var(--borderline)}
+#resizeTop{position:absolute;inset:0 0 auto;height:5px;cursor:ns-resize}
+[data-frame=custom] aside{top:44px}
+@media(max-width:680px){
+ [data-frame=custom] aside{padding-top:5px}
+ [data-frame=custom] nav{gap:6px}
+ [data-frame=custom] .session-link{padding-block:7px}
+}
+@media(min-width:1020px){
+ html[data-frame=custom]{scroll-padding-top:69px}
+ #windowBar{height:65px;padding:4px 14px 0 20px;gap:12px}
+ #windowBar #brand{width:max(150px,calc((100vw - 1440px)/2 + 150px))}
+ #windowBar #logo{width:33px;height:33px}
+ #windowBar #wordmark{font-size:18px}
+ #windowBar header{margin:0;flex:1;gap:10px}
+ #windowBar #tools{margin-right:4px}
+ html[data-frame=custom] aside{top:65px;padding-top:4px}
+ html[data-frame=custom] main{padding-top:4px}
+}
 </style></head>
-<body><div id="layout">
+<body>
+<div id="windowBar" hidden>
+<div id="resizeTop" aria-hidden="true"></div>
+<div id="windowActions" role="group" aria-label="窗口控制">
+<button id="windowPin" class="window-key" data-icon="pin" aria-pressed="false" aria-label="窗口置顶" title="窗口置顶"></button>
+<span class="divider"></span>
+<button id="windowMin" class="window-key" data-icon="minimize" aria-label="最小化" title="最小化"></button>
+<button id="windowMax" class="window-key" data-icon="maximize" aria-label="最大化" title="最大化"></button>
+<button id="windowClose" class="window-key" data-icon="close" aria-label="关闭面板" title="关闭面板，后台监控继续运行"></button>
+</div></div>
+<div id="layout">
 <aside><div id="brand"><img id="logo" src="brand/loadguard.svg" width="42" height="42" alt="LoadGuard"><span id="wordmark" aria-hidden="true">Load<span>Guard</span></span></div><nav id="nav" aria-label="主导航"></nav></aside>
 <main>
 <header class="between"><div id="modeGroup"><h1 id="title">概览</h1>
@@ -265,6 +311,10 @@ const root=document.documentElement, mode=root.dataset.mode, snapshot=mode==='sn
 const $=id=>document.getElementById(id);
 // 24 单位网格，轮廓、浅色面和实色细节分层，随当前主题着色。
 const icons={
+ pin:['M7 3.5h10l-1.5 2v5l3 3v1h-13v-1l3-3v-5ZM12 14.5V21','M7 3.5h10l-1.5 2v5l3 3v1h-13v-1l3-3v-5Z'],
+ minimize:['M5 12h14'],
+ maximize:['M7 5h10q2 0 2 2v10q0 2-2 2H7q-2 0-2-2V7q0-2 2-2Z'],
+ restore:['M8.5 7V5.5q0-2 2-2h8q2 0 2 2v8q0 2-2 2H17M5.5 8h8.5q2 0 2 2v8.5q0 2-2 2H5.5q-2 0-2-2V10q0-2 2-2Z'],
  sessions:['M3 7q0-3 3-3h12q3 0 3 3v8q0 3-3 3h-8l-5 3v-3q-2-.5-2-3ZM7.5 9h9m-9 4h5','M3 7q0-3 3-3h12q3 0 3 3v8q0 3-3 3h-8l-5 3v-3q-2-.5-2-3Z'],
  terminal:['M3 7q0-3 3-3h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3ZM7 9l3 3-3 3m6 0h4','M3 7q0-3 3-3h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3Z'],
  edit:['M4 16 16 4q1.5-1.5 3 0l1 1q1.5 1.5 0 3L8 20l-5 1ZM14 6l4 4M13 20h8','M4 16 14 6l4 4L8 20l-5 1Z'],
@@ -334,6 +384,42 @@ document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.datase
 theme(prefers.matches);
 prefers.onchange=e=>theme(e.matches);
 $('theme').onclick=()=>theme(root.dataset.appearance!=='dark');
+const wideBar=matchMedia('(min-width:1020px)');
+function arrangeBar(){
+ if(root.dataset.frame!=='custom')return;
+ const header=document.querySelector('header');
+ if(wideBar.matches)$('windowActions').before(header);
+ else document.querySelector('main').prepend(header);
+}
+function windowState(flags){
+ const [custom,pinned,maximized]=[...flags].map(bit=>bit==='1');
+ const pin=$('windowPin'),max=$('windowMax');
+ if(!root.dataset.frame){
+  root.dataset.frame=custom?'custom':'native';
+  if(custom){
+   $('windowBar').prepend($('brand'));
+   $('windowBar').hidden=false;
+   wideBar.addEventListener('change',arrangeBar);
+   arrangeBar();
+  }else $('tools').append(pin);
+ }
+ pin.setAttribute('aria-pressed',String(pinned));
+ pin.title=pinned?'取消置顶':'窗口置顶';
+ max.title=maximized?'向下还原':'最大化';
+ max.setAttribute('aria-label',max.title);
+ markup('windowMax',icon(maximized?'restore':'maximize'));
+ $('resizeTop').hidden=maximized;
+}
+if(desktop){
+ const action=name=>window.pywebview?.api?.window_action(name);
+ $('windowPin').onclick=()=>action('pin');
+ $('windowMin').onclick=()=>action('minimize');
+ $('windowMax').onclick=()=>action('maximize');
+ $('windowClose').onclick=()=>window.close();
+ $('resizeTop').onmousedown=e=>{
+  if(e.button===0){e.preventDefault();action('resizeTop')}
+ };
+}
 const schedules=['日常','渲染','无人值守'];
 const tips=['优先保持前台操作流畅。','优先给渲染让出资源，较早调低其他后台任务的优先级。','允许持续满载，仅在内存接近极限时降载。'];
 let waiting=null,writing=false,feedback='';
@@ -831,6 +917,7 @@ else{
  document.addEventListener('visibilitychange',syncVisibility);
  if(desktop){
   window.chrome?.webview?.addEventListener('message',({data})=>{
+   if(typeof data==='string'&&/^loadguard:frame:[01]{3}$/.test(data)){windowState(data.slice(-3));return}
    if(data==='loadguard:sessions'){if(!paused)sessionRequest();return}
    if(data!=='loadguard:pause'&&data!=='loadguard:resume')return;
    minimized=data==='loadguard:pause';

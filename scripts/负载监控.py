@@ -1013,6 +1013,10 @@ class DesktopPanel(PanelData):
 
     def __init__(self, tracker):
         self._tracker = tracker
+        self._frame = None
+
+    def window_action(self, action):
+        return self._frame is not None and self._frame.send(action)
 
     def read_sessions(self):
         return self._tracker.snapshot()
@@ -1097,7 +1101,7 @@ def align_panel(form):
         gui.SetWindowPos(child, 0, 0, 0, 0, 0, con.SWP_NOSIZE | con.SWP_NOZORDER | con.SWP_NOACTIVATE)
 
 
-def prepare_panel(window):
+def prepare_panel(window, api):
     """在 WinForms 界面线程上保留 WebView2 最后一次有效的显示区域。"""
     from System import Action
     from System.Drawing import ColorTranslator
@@ -1138,6 +1142,11 @@ def prepare_panel(window):
 
     form.ClientSizeChanged += fit
     view.NavigationCompleted += notify
+    # -I 启动时只从面板脚本旁加载窗口模块，后台监控无需载入 WebView 代码。
+    spec = util.spec_from_file_location("window_frame", Path(__file__).with_name("window_frame.py"))
+    module = util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    api._frame = module.WindowFrame(form)
     fit()
 
 
@@ -1156,7 +1165,7 @@ def show_panel(check=None, tracker=None):
     win = webview.create_window(PANEL_TITLE, html=html, js_api=api, text_select=True, width=1060,
                                 background_color="#f2f5fc",
                                 height=800, min_size=(430, 540), hidden=bool(check), focus=not check)
-    win.events.before_show += prepare_panel
+    win.events.before_show += lambda: prepare_panel(win, api)
     if tracker is not None:
         win.events.before_show += lambda: watch_sessions(win.native, tracker)
     try:

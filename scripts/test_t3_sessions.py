@@ -53,7 +53,8 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(app.session_tracker().snapshot()["ready"])
         public = {name for name in dir(self.api) if not name.startswith("_")}
         self.assertEqual(public, {"read_status", "save_schedule", "read_sessions", "open_session",
-                                  "dismiss_session", "session_sound"})
+                                  "dismiss_session", "session_sound", "window_action"})
+        self.assertFalse(self.api.window_action("pin"))
 
     def test_exclusions_and_duplicate_queued(self):
         self.task("earlier", "completed", stamp(9))
