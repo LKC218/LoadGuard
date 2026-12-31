@@ -22,7 +22,7 @@ try:
 except (AttributeError, OSError):
     wait_frame = None
 NO_FOCUS = con.SWP_NOACTIVATE | con.SWP_NOZORDER
-# 从屏幕外滑入时，Windows 复制旧客户区会把尚未绘制的白底带入透明 WebView。
+# 从屏幕外滑入时，Windows 复制旧客户区可能带入尚未绘制的像素。
 # 仅在贴边平移期间放弃旧像素，保持窗口尺寸和焦点不变。
 MOVE_ONLY = NO_FOCUS | con.SWP_NOSIZE | con.SWP_NOCOPYBITS
 NEAREST = con.MONITOR_DEFAULTTONEAREST
@@ -150,7 +150,7 @@ def can_slide(monitor, side, width, top, bottom):
                    for _, _, (l, t, r, b) in api.EnumDisplayMonitors())
 
 
-def draw_tab(hwnd, box, side, dark, opaque, icon_path, values, bright):
+def draw_tab(hwnd, box, side, dark, icon_path, values, bright):
     """用现有 WinForms 绘图组件生成小尺寸预乘透明位图，不启动第二个 WebView。"""
     from System.Drawing import (Bitmap, Color, Font, FontStyle, Graphics, GraphicsUnit, Icon,
                                 Pen, Rectangle, Size, SolidBrush, StringAlignment, StringFormat, RectangleF)
@@ -190,11 +190,10 @@ def draw_tab(hwnd, box, side, dark, opaque, icon_path, values, bright):
             path.AddArc(width - d - 1, height - d - 1, d, d, 0, 90)
             path.AddLine(-1, height - 1, -1, 1)
         path.CloseFigure()
-        a = 255 if opaque else 232
         bg = (0x354F7F, 0x0C1833) if dark else (0xF1FAFF, 0xA4C4ED)
         mint = 0x79F3CD
         top = 0x783245 if danger else 0x177863 if bright else bg[0]
-        fill = use(LinearGradientBrush(Rectangle(0, 0, width, height), color(top, a), color(bg[1], a), 72.0))
+        fill = use(LinearGradientBrush(Rectangle(0, 0, width, height), color(top), color(bg[1]), 72.0))
         g.FillPath(fill, path)
         rim = 0xFF576C if danger else mint if bright else 0xB2D9FF if dark else 0x4778B8
         g.DrawPath(use(Pen(color(rim), 2.0 if danger or bright else 1.0)), path)
@@ -254,7 +253,7 @@ class EdgeDock:
         self.timer = Timer()
         self.timer.Tick += self._tick
         self.slide = self.drag = self.motion = None
-        self.departure = self.hover = self.clicked = 0
+        self.departure = self.hover = self.double_click_until = 0
         self.flash_until = self.risk_at = self.paint_at = 0
         self.danger = self.blocked = False
         self.last_paint = self.recent = None
@@ -332,31 +331,35 @@ class EdgeDock:
             try:
                 fresh = abs(time.time() - self.status.stat().st_mtime) <= 30
                 data = json.loads(self.status.read_text(encoding="utf-8")) if fresh else {}
-                self.danger = data.get("状态") != "已停止" and data.get("风险等级") in ("危险", "极危")
+                self.danger = data.get("状态") != "已停止" and (
+                    data.get("风险等级") in ("危险", "极危") or bool(data.get("加急原因")))
             except (OSError, ValueError, AttributeError):
                 self.danger = False
         waiting = any(r.get("activity", "").startswith("等你") for r in active)
         counts = len(recent), len(active), waiting, self.danger
         box = tab_rect(self.display[1], self.side, self.center, self.display[3], not any(counts))
-        dark, opaque = self.frame._dark, self.frame.material == "solid"
+        dark = self.frame._dark
         bright = now < self.flash_until
         self.paint_at = min(now + .5, self.risk_at)
         if bright:
             self.paint_at = min(self.paint_at, self.flash_until)
-        key = (box[2:], self.side, dark, opaque, counts, bright)
+        key = (box[2:], self.side, dark, counts, bright)
         if key != self.last_paint:
-            draw_tab(self.tab, box, self.side, dark, opaque, self.icon, counts, bright)
+            draw_tab(self.tab, box, self.side, dark, self.icon, counts, bright)
             label = f"LoadGuard · {len(recent)} 条完成提醒，{len(active)} 个进行中"
             gui.SetWindowText(self.tab, label + ("，待确认" if waiting else "") + ("，负载危险" if self.danger else ""))
             self.last_paint = key
         if not gui.IsWindowVisible(self.tab) or gui.GetWindowRect(self.tab)[:2] != box[:2]:
             gui.SetWindowPos(self.tab, con.HWND_TOPMOST, *box, con.SWP_NOACTIVATE | con.SWP_SHOWWINDOW)
 
-    def collapse(self, side=None, origin=None):
-        if self.state != "open" or gui.IsIconic(self.hwnd) or not gui.IsWindowVisible(self.hwnd):
-            return
+    def collapse(self, side=None, origin=None, *, preview_only=False):
         try:
-            self._collapse(side, origin)
+            if self.state == "peek":
+                # 预览沿用收纳前的位置和尺寸，不能用贴边坐标覆盖它们。
+                self._return()
+            elif (not preview_only and self.state == "open" and not gui.IsIconic(self.hwnd)
+                  and gui.IsWindowVisible(self.hwnd)):
+                self._collapse(side, origin)
         except Exception:
             # BeginInvoke 上的异常会中止 WinForms。边条绘制失败时必须保留主窗口入口。
             logging.exception("无法收纳，保留主面板")
@@ -455,17 +458,17 @@ class EdgeDock:
             self._post("undock")
         self._schedule()
 
-    def _return(self, immediate=False):
+    def _return(self, immediate=False, *, automatic=False):
         if self.state != "peek":
             return
         self.state = "hidden"
-        self.clicked = self.departure = self.hover = 0
+        self.double_click_until = self.departure = self.hover = 0
         self._post("dock")
         if immediate:
             self.slide = None
             gui.ShowWindow(self.hwnd, con.SW_HIDE)
         else:
-            self._slide(True, returning=True)
+            self._slide(True, returning=automatic)
         self._schedule()
 
     def open(self, original=False, focus=True):
@@ -475,7 +478,7 @@ class EdgeDock:
         self.timer.Stop()
         self.state = "open"
         self.drag = None
-        self.clicked = self.departure = self.hover = 0
+        self.double_click_until = self.departure = self.hover = 0
         gui.ShowWindow(self.tab, con.SW_HIDE)
         if original:
             if self.origin[1] == con.SW_SHOWMAXIMIZED:
@@ -537,10 +540,6 @@ class EdgeDock:
         self.blocked = False
         if idle:
             return
-        if self.state == "peek" and self.clicked:
-            if now >= self.clicked:
-                self.open()
-            return
         point = gui.GetCursorPos()
         over = contains(gui.GetWindowRect(self.tab), point)
         if self.state == "peek":
@@ -549,7 +548,7 @@ class EdgeDock:
             elif not self.departure:
                 self.departure = now
             elif now - self.departure >= .6:
-                self._return()
+                self._return(automatic=True)
         elif self.hover:
             if not over:
                 self.hover = 0
@@ -576,7 +575,7 @@ class EdgeDock:
         if self.moved:
             self._save()
         else:
-            self.clicked = now + gui.GetDoubleClickTime() / 1000
+            self.double_click_until = now + gui.GetDoubleClickTime() / 1000
             self.peek()
         self._schedule()
 
@@ -588,7 +587,7 @@ class EdgeDock:
             return con.MA_NOACTIVATE
         if msg in (con.WM_LBUTTONDOWN, con.WM_LBUTTONDBLCLK):
             self.hover = 0
-            if self.clicked and now <= self.clicked:
+            if now <= self.double_click_until:
                 self.open(original=True)
                 return 0
             self.drag = gui.GetCursorPos()
@@ -633,11 +632,15 @@ class EdgeDock:
         if msg == WAKE:
             self.open(original=True)
             return 0
+        # 点击内容产生的 WM_ACTIVATE 不退出预览，窗口操作仍交给普通窗口处理。
         if msg == con.WM_ENTERSIZEMOVE:
             if self.state == "peek":
                 self.open(focus=False)
             self.motion = gui.GetWindowPlacement(self.hwnd)
             self.moving = False
+        elif msg == con.WM_SYSCOMMAND and self.state == "peek":
+            if (wparam & 0xfff0) in (con.SC_MINIMIZE, con.SC_MAXIMIZE):
+                self.open(focus=False)
         elif msg == con.WM_MOVING and self.motion:
             self.moving = True
         elif msg == con.WM_EXITSIZEMOVE and self.motion:
@@ -651,11 +654,6 @@ class EdgeDock:
             self.direction()
         elif msg == con.WM_MOVE and not self.motion and self.state == "open":
             self.direction()
-        elif msg == con.WM_ACTIVATE and wparam & 0xffff and self.state == "peek":
-            if self.slide:
-                self.clicked = time.perf_counter()
-            else:
-                self.open(focus=False)
         elif msg in (con.WM_DISPLAYCHANGE, con.WM_SETTINGCHANGE) and self.state != "open":
             if self.slide:
                 self._step(float("inf"))

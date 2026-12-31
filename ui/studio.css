@@ -1,0 +1,268 @@
+/* 保留面板原有主题和分段控件，夜间窗景只铺在工作室内部。 */
+#sessionCurrent{container-type:inline-size}
+#sessionStudio{margin-top:12px}
+.studio-layout{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);align-items:start}
+.studio-room{
+ min-width:0;overflow:hidden;border-radius:17px;background:#25334c;color:#f3f7ff;
+ box-shadow:0 2px 6px #08112d20;container-type:inline-size;--sky-height:clamp(72px,17cqw,134px);
+}
+.studio-window{position:relative;height:var(--sky-height);overflow:hidden}
+.studio-window canvas{width:100%;height:100%;display:block;object-fit:cover;object-position:center 66%}
+#sessionAlerts .session-icon:has(.studio-award){width:86px;height:48px;background:none}
+#sessionAlerts .session-icon:has(.studio-award) svg{display:none}
+.studio-award{display:block;width:86px;height:48px;object-fit:contain}
+.studio-window::after{
+ content:'';position:absolute;inset:0;pointer-events:none;
+ background:linear-gradient(180deg,#0a112644,transparent 45%,transparent 82%,#25334c)
+}
+.studio-tools{position:absolute;top:10px;inset-inline:10px;z-index:1;display:flex;align-items:center;gap:8px}
+.studio-tools>button,#studioPlayback{
+ display:flex;align-items:center;gap:6px;color:#f3f8ff;background:#142441e8;border:1px solid #d1e6ff4f;
+ border-radius:16px;font-size:12px;line-height:18px;padding:4px 11px;font-weight:550
+}
+.studio-tools>button:enabled:hover,#studioPlayback :enabled:hover{background:#233e66;filter:none}
+#studioPlayback{padding:0;gap:0;color-scheme:dark}
+#studioPlayback select{
+ font:inherit;color:inherit;cursor:pointer;background:transparent;border:0;
+ border-radius:16px 0 0 16px;padding:4px 2px 4px 10px;height:26px
+}
+#studioPlayback option{background:#172740;color:#f3f8ff}
+#studioMotion{
+ display:grid;place-items:center;width:30px;height:26px;color:inherit;
+ border-radius:0 16px 16px 0;border-left:1px solid #d1e6ff4f
+}
+#studioMotion .ic{width:15px;height:15px}
+#studioMotion:disabled{cursor:default;opacity:.6}
+@container (max-width:340px){
+ #sessionRecent .session-head{display:grid;grid-template-columns:auto 1fr auto}
+ #sessionRecent #studioPlayback{grid-area:2/1/3/-1;justify-self:end}
+}
+#studioLayout{margin-left:auto}
+#studioLayout .ic{width:15px;height:15px}
+#studioLayout[aria-expanded=true]{background:#b6f6e3;color:#103548}
+:is(.studio-tools>button,#studioPlayback :is(button,select),#studioFocus,#studioOpen){
+ transition:background-color var(--quick),color var(--quick),opacity var(--quick)
+}
+:root:not([data-still]) #layoutPanel button:enabled:active{scale:.96}
+#layoutPanel button{transition:background-color var(--quick),color var(--quick),scale var(--quick)}
+#studioLayout .ic{transition:transform var(--settle)}
+:root:not([data-still]) #studioLayout[aria-expanded=true] .ic{transform:rotate(90deg)}
+#studioOpen:enabled:hover{background:var(--focus)}
+#layoutPanel{
+ position:fixed;z-index:45;display:grid;gap:10px;width:min(318px,100vw - 30px);padding:15px;
+ border-radius:18px;color:#f2f6ff;background:#172740;border:1px solid #a7d0ff45;
+ box-shadow:0 12px 35px #050f2859,inset 0 1px #ffffff15;
+ overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;font-size:12px;
+}
+#layoutPanel h2{font-size:15px}
+#layoutPanel [role=group]{display:grid;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;gap:3px}
+#layoutPanel button{
+ display:grid;place-items:center;min-width:0;height:28px;border-radius:9px;
+ color:#d8e6f9;background:#ffffff0d;font-size:12px;font-weight:600;
+}
+#layoutPanel .between button,#layoutPanel .flex button{min-width:28px;padding-inline:5px}
+#layoutPanel .ic{width:16px;height:16px}
+#layoutPanel .flex button{font-size:16px}
+#layoutPanel button:enabled:hover{background:#ffffff24;filter:none}
+#layoutPanel button:disabled{opacity:.45;cursor:default}
+#layoutPanel button[aria-pressed=true],#layoutPanel button[aria-pressed=true]:hover{background:#98efdb;color:#103646}
+#layoutPanel button:focus-visible{outline:2px solid #8fc7ff;outline-offset:0}
+#layoutPanel :is(#layoutModes,#layoutLabels){
+ background:#0d192f;padding:3px;border-radius:12px;box-shadow:inset 0 0 0 1px #bbe0ff1c
+}
+#layoutPanel :is(#layoutModes,#layoutLabels) button[aria-pressed=false]:not(:hover){background:none}
+#layoutPanel label{display:flex;gap:6px;align-items:center;cursor:pointer}
+#layoutPanel input{margin:0;accent-color:#78e8cf}
+#layoutZoom{flex:1;min-width:0;cursor:pointer}
+#layoutPanel #layoutPercent,#layoutPanel #layoutReset{color:#9af3dc;background:transparent}
+#layoutPanel #layoutPercent{font-size:14px}
+#layoutResult{color:#b9cde6;border-bottom:1px solid #aec9ef29;padding-bottom:9px}
+#layoutPanel.compact{padding:10px;gap:5px}
+@media(max-width:345px){
+ #layoutPanel{padding:10px;gap:7px}
+ #layoutPanel #layoutPresets{grid-template-columns:repeat(4,1fr);grid-auto-flow:row}
+}
+@media(forced-colors:active){
+ #layoutPanel button[aria-pressed=true],#studioLayout[aria-expanded=true]{outline:2px solid Highlight;outline-offset:-2px}
+}
+#studioWait{color:#ffde8d}
+#studioWait::before,.desk-state b::before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor}
+#studioFloor{
+ --cols:2;--half:120px;display:grid;grid-template-columns:repeat(calc(var(--cols)*2),minmax(0,var(--half)));justify-content:center;
+ row-gap:6px;position:relative;padding:6px;overflow:auto;scrollbar-width:thin;scrollbar-color:#8497b6 #223049;
+ max-height:clamp(max(265px,var(--row-height,0px)),calc(100vh - 345px),660px);
+ background:linear-gradient(#25334c,transparent 44px),radial-gradient(ellipse at top,#6985ac38,transparent 80%),
+ repeating-linear-gradient(0deg,#061b3526 0 1px,transparent 1px 68px),repeating-linear-gradient(90deg,#061b3526 0 1px,transparent 1px 68px)
+}
+.studio-desk{
+ --light:#6ff2d1;min-width:0;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-end;
+ padding:2px 2px 5px;border-radius:14px;position:relative;
+ transition:background-color var(--quick),box-shadow var(--settle)
+}
+.studio-desk[data-pose="1"]{--light:#95ceff}
+.studio-desk[data-pose="2"]{--light:#ffda80}
+.studio-desk[data-pose="3"]{--light:#ffa597}
+.studio-desk[data-pose="5"]{--light:#d6c1ff}
+.studio-desk[data-pose="6"]{--light:#ffda80}
+.studio-desk{grid-column-end:span 2}
+#studioFloor:not(.single) .studio-desk.wide{grid-column-end:span 4}
+.studio-desk:hover,.studio-desk:focus-visible{background:#c5e6ff0f;filter:none}
+.studio-desk[aria-expanded=true]{background:#b8eaff14;box-shadow:inset 0 0 0 1.5px var(--light)}
+.studio-room button:focus-visible{outline:2px solid #fff;outline-offset:1px}
+.studio-room .studio-desk:focus-visible{outline-offset:-2px}
+.studio-desk canvas{width:100%;height:auto;aspect-ratio:266/156;display:block;pointer-events:none}
+.studio-desk.wide canvas{aspect-ratio:532/156}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+ .studio-desk canvas{transform-origin:center bottom;transition:transform var(--settle)}
+ :root:not([data-still]) .studio-desk:hover canvas{transform:scale(1.05)}
+ :root:not([data-still]) .studio-desk:active canvas{transform:scale(1.01);transition-duration:70ms}
+ .studio-desk{overflow:hidden}
+}
+#studioPreview{display:block;width:min(100%,300px);justify-self:center;aspect-ratio:auto;border-radius:13px;background:#243851}
+.desk-label{
+ margin:-4px 3% 0;position:relative;display:grid;gap:3px;min-width:0;grid-template-columns:minmax(0,1fr);
+ text-align:left;overflow:hidden;border-radius:11px;background:linear-gradient(140deg,#233653,#16223d);
+ padding:8px 11px 9px;box-shadow:inset 0 0 0 1px #91b4e247,0 4px 7px #0c162648;
+}
+.desk-name{display:flex;gap:6px;justify-content:space-between;align-items:center}
+.desk-label strong{font-size:13px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;line-height:19px}
+.desk-team{
+ flex:none;background:#405271;color:#e2edff;padding:0 6px;border-radius:8px;
+ font-size:10px;line-height:16px;font-weight:600;white-space:nowrap
+}
+.desk-team[data-variant="0"]{background:#204e4d;color:#a2f5dc}
+.desk-team[data-variant="1"]{background:#3e3c71;color:#d7d0ff}
+.desk-state{display:flex;align-items:center;justify-content:space-between;font-size:12px;gap:4px;color:#c3d3ea}
+.desk-state b{font-weight:600;color:var(--light);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.desk-state b::before{margin-right:6px;vertical-align:2px}
+.desk-clock{font-family:Consolas,monospace}
+.desk-label i{position:absolute;inset:auto 7px 0;height:3px;background:#9fb5da38;border-radius:4px;overflow:hidden}
+.desk-label i::before{
+ content:'';display:block;height:100%;background:var(--light);transform-origin:left;
+ transform:scaleX(var(--done));transition:transform 240ms var(--curve),background-color var(--quick)
+}
+#studioDetail{
+ min-width:0;display:grid;gap:14px;overflow-wrap:anywhere;
+ padding:15px 17px 17px;background:var(--soft);border-radius:17px;font-size:13px;scroll-margin:12px;
+}
+#studioDetail h3{font-size:17px;line-height:1.5;user-select:text}
+#studioDetail #studioActivity{color:var(--good)}
+#studioDetail[data-pose="2"] #studioActivity{color:var(--warm)}
+#studioDetail[data-pose="3"] #studioActivity{color:var(--bad)}
+.studio-meta{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;color:var(--sub)}
+#studioPlan{border-top:1px solid var(--borderline);padding-top:13px}
+#studioProgress{display:block;margin:8px 0 0;height:6px;width:100%;accent-color:var(--blue)}
+#studioStep{line-height:1.65;user-select:text}
+#studioTeam{border-top:1px solid var(--borderline);padding-top:12px}
+#studioTeamCount{font-size:12px;color:var(--sub)}
+#studioAgents{
+ display:grid;gap:8px;max-height:166px;overflow:auto;scrollbar-width:thin;
+ list-style:none;margin:10px 0 0;padding:0;font-size:12px
+}
+#studioAgents li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:7px;align-items:baseline}
+#studioAgents span{color:var(--sub)}
+#studioAgents b{font-weight:600;user-select:text}
+#studioAgents span::before{
+ content:'';display:inline-block;vertical-align:2px;margin-right:5px;
+ width:7px;height:7px;border-radius:50%;background:var(--gold)
+}
+#studioAgents [data-variant="0"] span::before{background:var(--good)}
+#studioAgents [data-variant="1"] span::before{background:var(--purple)}
+#studioOpen{
+ display:flex;align-items:center;justify-content:center;gap:5px;
+ background:var(--blue);color:var(--card-bg);border-radius:19px;padding:8px 12px;font-weight:650
+}
+#studioOpen .ic{width:15px;height:15px}
+@container (min-width:780px){
+ .studio-layout:has(#studioDetail:not([hidden])){grid-template-columns:minmax(0,1fr) clamp(234px,27%,310px)}
+}
+.desk-label{height:58px;flex:none}
+#studioFloor[data-labels=short] .desk-label{height:43px;margin-inline:1%;gap:0;padding:2px 6px 4px}
+#studioFloor[data-labels=mini] .desk-label{height:25px;margin-inline:0;padding:2px 5px 4px}
+#studioFloor:not([data-labels=full]) .desk-label strong{font-size:12px}
+#studioFloor:not([data-labels=full]) .desk-team{display:none}
+#studioFloor[data-labels=short] .desk-state{font-size:11px;line-height:16px}
+#studioFloor[data-labels=short] .desk-state b::before{width:5px;height:5px;margin-right:4px}
+#studioFloor[data-labels=mini] .desk-name{justify-content:flex-start}
+#studioFloor[data-labels=mini] .desk-name::before{
+ content:'';flex:none;width:6px;height:6px;border-radius:50%;background:var(--light)
+}
+#studioFloor[data-labels=mini] .desk-state{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.studio-room[data-layout=fit] .studio-window{height:52px}
+.studio-room[data-layout=fit] #studioFloor{max-height:var(--fit-height,265px)}
+@container (max-width:330px){
+ .studio-tools{gap:4px;inset-inline:6px}
+ #studioLayout span:last-child{display:none}
+ .studio-tools>button{padding-inline:7px}
+}
+
+/* 沉浸模式复用现有窗口、会话跟踪器和绘制器。保留系统窗口控制、异常和完成提醒。 */
+#studioFocus{
+ display:inline-flex;align-items:center;gap:4px;font-size:12px;
+ padding:6px 10px;border-radius:18px;color:var(--blue);background:var(--soft)
+}
+#studioFocus .ic{height:15px;width:15px}
+#studioFocus:hover{background:var(--chip)}
+#studioAlerts{color:var(--good);margin-left:auto}
+/* 根据卡片可用空间排布工具，侧栏展开和收起时都为标题、开关留足宽度。 */
+@container (max-width:500px){
+ #sessionView{width:100%;order:1}
+ #sessionView button{flex:1}
+}
+@container (max-width:575px){
+ .session-head:has(#studioFocus:not([hidden])) #sessionView{width:100%;order:1}
+}
+@container (max-width:320px){
+ html:not(.studio-focus) #sessionCurrent .session-head{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:5px}
+ #sessionSound{grid-column:2/-1;justify-self:end;padding-left:0;gap:4px}
+ #sessionView{grid-column:1/-1}
+ #sessionView button{padding-inline:3px}
+ .session-head:has(#studioFocus:not([hidden])) #sessionView{grid-column:1/3}
+ #studioFocus{order:2}
+ #sessionHeading{font-size:14px}
+}
+@container (max-width:250px){
+ .studio-tools>button{padding-inline:4px;gap:3px;font-size:11px}
+ #studioPlayback select{padding-left:5px;font-size:11px}
+ #studioMotion{width:24px}
+ #sessionSound span span{display:none}
+ #sessionCurrent .session-head>.flex{gap:3px}
+ #sessionHeading{font-size:13px;text-wrap:balance}
+ #sessionCount{padding-inline:4px}
+}
+html.studio-focus #layout{display:block}
+html.studio-focus :is(#layout>aside,header,#sessionView,#sessionSound,#sessions>small){display:none}
+html.studio-focus #layout main{padding:4px 10px 10px}
+html.studio-focus #sessionCurrent{padding:0;background:none;border:0;box-shadow:none}
+html.studio-focus #sessionCurrent>.session-head{margin:0;padding:4px 3px 8px;gap:6px}
+html.studio-focus #sessionStudio{margin:0}
+html.studio-focus #studioFocus{margin-left:auto}
+html.studio-focus #studioAlerts:not([hidden])+#studioFocus{margin-left:0}
+html.studio-focus #sessionRecent{order:1;scroll-margin-top:48px}
+html.studio-focus #sessionEmpty{
+ border-radius:17px;padding:70px 10px;color:#f3f8ff;
+ background:radial-gradient(ellipse at top,#47638d,#25334c 77%)
+}
+/* 工具行可能因提醒换行，扣除实测高度、窗景和 main 的上下内边距。 */
+html.studio-focus .studio-room{
+ --room-height:calc(100vh - var(--bar-height,0px) - var(--head-height,43px) - 14px);
+ --sky-height:clamp(52px,min(17cqw,var(--room-height) - 218px),134px);
+ --floor-height:clamp(140px,var(--room-height) - var(--sky-height),1020px);
+}
+html.studio-focus #studioFloor{max-height:var(--floor-height)}
+html.studio-focus .studio-room[data-layout=fit]{--sky-height:52px}
+html.studio-focus .studio-room[data-layout=fit] #studioFloor{max-height:var(--floor-height)}
+/* 矮窗也能看到首排的状态和用时，画面保留工位原比例。 */
+html.studio-focus .studio-desk canvas{max-height:max(72px,var(--floor-height) - 76px);object-fit:contain}
+html.studio-focus #studioDetail{background:var(--card-bg)}
+@container (max-width:340px){
+ html.studio-focus .session-head:has(#studioAlerts:not([hidden]))>.flex{flex-basis:100%;justify-content:space-between}
+ html.studio-focus #studioAlerts{margin-left:0}
+}
+@media(max-width:480px){
+ #sessionCurrent:has(#studioFocus:not([hidden])) h2{font-size:14px}
+ #sessionCurrent:has(#studioFocus:not([hidden])) .session-head{gap:5px}
+ #sessionCurrent:has(#studioFocus:not([hidden])) .session-head>.flex{gap:5px}
+ #studioFocus{padding-inline:7px}
+ html.studio-focus #sessionCurrent .tag{font-size:11px;padding:3px 6px}
+}

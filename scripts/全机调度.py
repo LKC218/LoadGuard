@@ -14,8 +14,10 @@ import win32security as security
 import win32ts
 
 
-# 固定名单始终生效。扩展名按可执行文件名精确匹配，不接收路径或通配符。
+# 扩展名按可执行文件名精确匹配，不接收路径或通配符。
 MODES = ("日常", "渲染", "无人值守")
+COMMIT_WARNING = 85
+COMMIT_SURGE = 90
 RENDERERS = {
     "Blender": ("blender.exe", "blender-launcher.exe"),
     "3ds Max": ("3dsmax.exe", "3dsmaxcmd.exe", "3dsmaxbatch.exe"),
@@ -36,13 +38,16 @@ BUILTIN = frozenset(n for names in RENDERERS.values() for n in names)
 class Preferences:
     mode: str = "日常"
     extra: tuple = ()
+    blender: bool = True
 
     @property
     def protected(self):
         return BUILTIN.union(self.extra)
 
     @classmethod
-    def parse(cls, mode, extra):
+    def parse(cls, mode, extra, blender=True):
+        if not isinstance(blender, bool):
+            raise ValueError("后台渲染限核选项无效")
         if mode not in MODES or not isinstance(extra, list) or len(extra) > 32:
             raise ValueError("模式或数量无效，最多添加 32 个进程名")
         names = set()
@@ -54,10 +59,10 @@ class Preferences:
                 raise ValueError("请填写完整的 .exe 文件名，不能包含路径或通配符")
             if name not in BUILTIN:
                 names.add(name)
-        return cls(mode, tuple(sorted(names)))
+        return cls(mode, tuple(sorted(names)), blender)
 
     def data(self):
-        return {"mode": self.mode, "extra": list(self.extra)}
+        return {"mode": self.mode, "extra": list(self.extra), "blender": self.blender}
 
 
 def read_preferences(path):
@@ -69,13 +74,13 @@ def read_preferences(path):
     if len(raw) > 16384:
         raise ValueError("设置文件过大")
     config = json.loads(raw)
-    if not isinstance(config, dict) or set(config) != {"mode", "extra"}:
+    if not isinstance(config, dict) or set(config) not in ({"mode", "extra"}, {"mode", "extra", "blender"}):
         raise ValueError("无效的调度设置")
-    return Preferences.parse(config["mode"], config["extra"])
+    return Preferences.parse(**config)
 
 
-def save_preferences(path, mode, extra):
-    prefs = Preferences.parse(mode, extra)
+def save_preferences(path, mode, extra, blender=True):
+    prefs = Preferences.parse(mode, extra, blender)
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as f:
         tmp = Path(f.name)
@@ -119,7 +124,8 @@ def protected_ids(rows, samples, protected):
 
 COMPILERS = frozenset("msbuild ninja cl link clang clang++ clang-cl gcc g++ cc1 cc1plus rustc "
                       "lld-link ld.lld nvcc".split())
-BATCH = COMPILERS | {"cmake", "blender", "ffmpeg", "handbrakecli", "7z", "7za", "7zz"}
+ARCHIVERS = {"7z", "7za", "7zz"}
+BATCH = COMPILERS | ARCHIVERS | {"cmake", "blender", "ffmpeg", "handbrakecli"}
 EXTRA = BATCH | {"windowsterminal", "conhost", "openconsole", "msedge", "chromium"}
 BROWSERS = {"chrome.exe", "chrome-headless-shell.exe", "headless_shell.exe", "msedge.exe", "chromium.exe"}
 TERMINALS = {"windowsterminal.exe", "conhost.exe", "openconsole.exe", "cmd.exe", "powershell.exe",
@@ -144,14 +150,22 @@ def batch_kind(p):
         return "编译构建"
     if name == "dotnet" and args[0] in {"build", "test", "publish", "msbuild", "pack"}:
         return "编译构建"
+    if name == "node" and len(args) >= 2 and PureWindowsPath(args[0]).name == "npm-cli.js" and args[1] == "ci":
+        return "依赖安装"
+    if name == "node" and PureWindowsPath(args[0]).name in {"tsc", "tsc.js"} and "--noemit" in args:
+        return "类型检查"
     if name == "node" and len(args) >= 2 and args[1] == "build" and PureWindowsPath(args[0]).stem in {
             "vite", "next", "nuxt", "webpack", "rollup", "vue-cli-service"}:
         return "前端构建"
     if name == "python" and args[:2] in (["-m", "pytest"], ["-m", "unittest"]):
         return "自动测试"
-    if name == "blender" and any(a in {"--background", "-b"} for a in raw):
-        return "后台渲染"
-    if name in {"7z", "7za", "7zz"} and args[0] in {"a", "u", "x", "e", "t"}:
+    if name == "blender":
+        for arg in raw:
+            if arg == "--":
+                break
+            if arg in {"--background", "-b"}:
+                return "后台渲染"
+    if name in ARCHIVERS and args[0] in {"a", "u", "x", "e", "t"}:
         return "压缩解压"
     if name in {"ffmpeg", "handbrakecli"}:
         # 只接收本地文件的离线转换。跳过采集、直播、管道、网络输入和多路输入。
@@ -168,6 +182,24 @@ def batch_kind(p):
                for a in (args[idx+1], args[-1])):
             return "离线转码"
     return ""
+
+
+def large_archive(p, ram, known):
+    """只识别新增或更新压缩包。工作集缩小后仍跟踪同一次运行，避免反复换序。"""
+    try:
+        args = win32api.CommandLineToArgv(p.cmd)[1:]
+    except (ValueError, win32api.error):
+        return False
+    if not args or args[0].lower() not in {"a", "u"}:
+        return False
+    if known or ram >= 2**30:
+        return True
+    for arg in args[1:]:
+        if arg == "--":
+            break
+        if re.fullmatch(r"-mx=?[79]|-mmt=?(?:[89]|[1-9][0-9]+)", arg, re.I):
+            return True
+    return False
 
 
 def protects_job(p):
@@ -233,6 +265,8 @@ class Applications:
         self.last = {}
         self.hot = set()
         self.guarded = set()
+        self.archives = set()
+        self.followers = set()
 
     def observe(self, now, samples, gpu, focus):
         self.focus, self.visible = focus
@@ -283,10 +317,17 @@ class Applications:
             p = parent
         return True
 
-    def choose(self, rows, browsers, tracked, load, active, prefs=Preferences()):
+    def choose(self, rows, browsers, tracked, load, active, prefs=Preferences(), *, surge=False, stagger=False):
         """浏览器按专用标志识别。其他作业需连续两次占用对应的紧张资源。"""
         chosen = []
         self.guarded = protected_ids(rows, self.last, prefs.protected)
+        if active and surge and prefs.blender:
+            # 仅放行独立、无窗口、同账户的 Blender 后台作业。其他白名单的子任务仍受保护。
+            inherited = protected_ids(rows, self.last, prefs.protected - {"blender.exe"})
+            for p in rows.values():
+                if (p.name == "blender.exe" and p.pid not in inherited and batch_kind(p) == "后台渲染"
+                        and self.background(p, rows)):
+                    self.guarded.discard(p.pid)
         for pid in self.guarded:
             if pid in self.last:
                 group = self.groups[self.last[pid].name]
@@ -297,23 +338,40 @@ class Applications:
                 if active:
                     chosen.append((p, is_gpu))
         hot = set()
+        archives = []
+        eligible = set()
         for p in rows.values():
             kind = batch_kind(p)
+            key = (p.pid, p.born)
+            if (kind == "压缩解压" and self.owned(p)
+                    and large_archive(p, self.last[p.pid].ram, key in self.archives)):
+                archives.append((p.timestamp(), key))
             if p.pid in self.guarded or not kind or not self.background(p, rows):
                 continue
             self.groups[p.name]["类型"] = kind
-            key = (p.pid, p.born)
+            eligible.add(key)
             cpu = self.cpu.get(p.pid, 0)
             high_cpu = load.cpu >= 85 and cpu >= 2
             if prefs.mode == "渲染":
                 high_cpu = cpu >= 1 and (load.cpu >= 70 or (load.gpu or 0) >= 80 or bool(load.reasons()))
             elif prefs.mode == "无人值守":
-                high_cpu = cpu >= 2 and (load.free <= 2 or load.commit >= 92)
+                high_cpu = cpu >= 2 and (load.free <= 3 or load.commit >= COMMIT_WARNING or load.cpu >= 90
+                                          or (load.gpu or 0) >= 95)
             if high_cpu:
                 hot.add(key)
-            if active and (key in tracked or (key in hot and key in self.hot)):
-                chosen.append((p, False))
+            if active and (surge or key in tracked or (key in hot and key in self.hot)):
+                chosen.append((p, kind == "后台渲染"))
         self.hot = hot
+        self.archives = {key for _, key in archives}
+        self.followers = set()
+        if stagger and prefs.mode == "无人值守":
+            # 前台或白名单作业优先，其余按创建时间排序。仅调整可核实的后台作业。
+            ordered = [key for _, key in sorted(archives) if key in eligible]
+            if len(ordered) == len(archives):
+                ordered = ordered[1:]
+            self.followers = set(ordered)
+            selected = {p.pid for p, _ in chosen}
+            chosen.extend((rows[pid], False) for pid, _ in ordered if pid not in selected)
         return chosen
 
     def report(self, tracked):

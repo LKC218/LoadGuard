@@ -10,6 +10,17 @@ from urllib.parse import quote
 
 DATA = Path(os.environ.get("T3CODE_HOME") or Path.home() / ".t3").expanduser().absolute() / "userdata"
 PREFIX = "orchestration_v2_projection_"
+
+
+def model_sql(source):
+    """只投影模型名。优先使用执行模型，其次为本轮所选模型和旧版模型字段。"""
+    fields = ("executedModel", "modelSelection.model", "model")
+    return "coalesce(" + ", ".join(
+        f"CASE WHEN json_type({source}.payload_json,'$.{field}')='text' "
+        f"THEN nullif(trim(json_extract({source}.payload_json,'$.{field}')),'') END"
+        for field in fields) + ")"
+
+
 # 分开查询活动与完成记录。完成分支从可见会话按时间查找，保留与 T3
 # 最近执行记录索引一致的条件。没有该索引的旧库也能按相同语义查询。
 QUERY = f"""
@@ -25,9 +36,10 @@ WITH matching AS (
       AND NOT (r.status='cancelled' AND json_extract(r.payload_json,'$.startedAt') IS NULL)
       AND r.run_id NOT IN (SELECT value FROM json_each(?))
 )
-SELECT t.thread_id AS id, t.title, p.title AS project, r.run_id AS run, r.status,
+SELECT t.thread_id AS id, t.title, t.project_id, p.title AS project, r.run_id AS run, r.status,
        coalesce(json_extract(r.payload_json,'$.startedAt'),r.requested_at) AS started,
-       r.completed_at AS ended
+       r.completed_at AS ended,
+       CASE WHEN r.status<>'completed' THEN {model_sql('r')} END AS model
 FROM matching r
 CROSS JOIN {PREFIX}threads t ON t.thread_id=r.thread_id
 LEFT JOIN projection_projects p ON p.project_id=t.project_id
@@ -37,6 +49,30 @@ WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
   AND json_extract(t.payload_json,'$.lineage.workflowStep') IS NULL
   AND coalesce(json_extract(t.payload_json,'$.handoff.state'),'') <> 'moved'
 ORDER BY r.completed_at DESC, r.requested_at ASC
+"""
+# 原生助手可以没有独立的 run。按父会话和父 run 查询 T3 的助手投影，
+# 不从同一会话下其他轮次、助手标题或对话内容推断当前的协作关系。
+AGENT_COLUMNS = {"thread_id", "run_id", "subagent_id", "child_thread_id", "origin",
+                 "status", "started_at", "completed_at", "payload_json"}
+AGENTS = f"""
+SELECT s.run_id, s.subagent_id, s.child_thread_id, s.origin, s.status,
+       {model_sql('s')} AS model
+FROM json_each(?) AS parent
+CROSS JOIN {PREFIX}subagents s ON s.thread_id=json_extract(parent.value,'$[0]')
+                             AND s.run_id=json_extract(parent.value,'$[1]')
+LEFT JOIN {PREFIX}threads c ON c.thread_id=s.child_thread_id
+WHERE s.status IN ('pending','running','waiting') AND s.completed_at IS NULL
+  AND s.origin IN ('provider_native','app_owned')
+  AND json_valid(s.payload_json) AND json_extract(s.payload_json,'$.workflow') IS NULL
+  AND coalesce(json_extract(s.payload_json,'$.parked'),0)=0
+  AND c.archived_at IS NULL AND c.deleted_at IS NULL
+  AND (c.thread_id IS NULL OR CASE WHEN json_valid(c.payload_json) THEN
+       json_extract(c.payload_json,'$.lineage.relationshipToParent')='subagent'
+       AND json_extract(c.payload_json,'$.lineage.parentThreadId')=s.thread_id
+       AND json_extract(c.payload_json,'$.lineage.workflowStep') IS NULL
+       AND json_extract(c.payload_json,'$.lineage.sideChat') IS NULL
+       AND json_extract(c.payload_json,'$.handoff.state') IS NOT 'moved' END)
+ORDER BY s.started_at, s.subagent_id
 """
 REQUEST = f"""
 SELECT kind FROM {PREFIX}runtime_requests WHERE thread_id=? AND resolved_at IS NULL
@@ -88,6 +124,26 @@ def progress(db, row, by_thread):
         row["activity"] = ACTIVITIES.get(latest["type"], "执行中")
 
 
+def attach_agents(db, active):
+    """一次批量读取当前轮次的直属助手。旧库缺少投影时保留主角色。"""
+    if not active:
+        return
+    columns = {col[1] for col in db.execute(f"PRAGMA table_info({PREFIX}subagents)")}
+    if not AGENT_COLUMNS.issubset(columns):
+        return
+    parents = [(row["id"], run) for run, row in active.items()]
+    seen = set()
+    for item in db.execute(AGENTS, (json.dumps(parents),)):
+        run = item["run_id"]
+        # 同一子会话只占一个座位，没有子会话的原生助手用助手标识区分。
+        key = (run, item["child_thread_id"] or item["subagent_id"])
+        if key in seen:
+            continue
+        seen.add(key)
+        active[run]["agents"].append(dict(id=item["subagent_id"], model=item["model"],
+                                         origin=item["origin"], status=item["status"]))
+
+
 def read_runs(data, since, seen=()):
     path = data / "statev2.sqlite"
     if not path.is_file():
@@ -100,9 +156,14 @@ def read_runs(data, since, seen=()):
         # 只排除已经处理的完成记录，不移动时间下界，以免漏掉延迟入库的短任务。
         rows = [dict(r) for r in db.execute(QUERY, (since, json.dumps(list(seen))))]
         by_thread = any(col[1] == "thread_id" for col in db.execute(f"PRAGMA table_info({PREFIX}turn_items)"))
+        active = {}
         for row in rows:
+            model = row.pop("model")
             if row["status"] != "completed":
                 progress(db, row, by_thread)
+                row["agents"] = [dict(id=row["run"], model=model, origin="main", status=row["status"])]
+                active[row["run"]] = row
+        attach_agents(db, active)
         return rows
 
 
@@ -143,9 +204,13 @@ class Tracker:
             self.revision += 1
 
     def dismiss(self, run):
+        # 批量移除只匹配点击时显示的轮次，保留同时到达的新提醒。
+        runs = run if isinstance(run, list) else [run]
         with self._lock:
-            self.recent = [r for r in self.recent if r["run"] != run]
-            self.revision += 1
+            remaining = [r for r in self.recent if r["run"] not in runs]
+            if len(remaining) != len(self.recent):
+                self.recent = remaining
+                self.revision += 1
 
     def open_run(self, run):
         with self._lock:

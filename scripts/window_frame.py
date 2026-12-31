@@ -3,7 +3,6 @@ import ctypes as ct
 from ctypes import wintypes as wt
 import logging
 import sys
-import winreg
 
 import win32con as con
 import win32gui as gui
@@ -27,53 +26,6 @@ zoomed.argtypes = [wt.HWND]
 zoomed.restype = wt.BOOL
 
 
-def transparency_enabled():
-    from System.Windows.Forms import SystemInformation
-
-    if SystemInformation.HighContrast:
-        return False
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
-            return bool(winreg.QueryValueEx(key, "EnableTransparency")[0])
-    except OSError:
-        return True
-
-
-class CompositionData(ct.Structure):
-    _fields_ = [("attribute", ct.c_int), ("data", ct.c_void_p), ("size", ct.c_size_t)]
-
-
-def set_backdrop(hwnd, dark, enabled):
-    """由桌面合成器模糊窗口后方的内容，不采集屏幕，也不改变文字的透明度。"""
-    if sys.getwindowsversion().build < 22621:
-        return False
-    dwm = ct.windll.dwmapi
-    handle = wt.HWND(hwnd)
-    # DWMWA_USE_IMMERSIVE_DARK_MODE。关闭透明效果时同时撤销之前的合成设置。
-    dwm.DwmSetWindowAttribute(handle, 20, ct.byref(ct.c_int(dark)), 4)
-    accent = getattr(ct.windll.user32, "SetWindowCompositionAttribute", None)
-    if accent is not None:
-        # 标准的瞬态背景会在失焦时变成实色。优先使用不依赖焦点的亚克力模糊，
-        # 保留置顶面板在切到其他应用后的透光效果。颜色格式为 AABBGGRR。
-        dwm.DwmSetWindowAttribute(handle, 38, ct.byref(ct.c_int(0 if enabled else 1)), 4)
-        margins = (ct.c_int * 4)(0, 0, 0, 0)
-        dwm.DwmExtendFrameIntoClientArea(handle, ct.byref(margins))
-        tint = 0x301C1008 if dark else 0x30FFF5E8
-        policy = (wt.DWORD * 4)(4 if enabled else 0, 0, tint if enabled else 0, 0)
-        data = CompositionData(19, ct.addressof(policy), ct.sizeof(policy))  # WCA_ACCENT_POLICY
-        if accent(handle, ct.byref(data)):
-            return enabled
-    if not enabled:
-        dwm.DwmSetWindowAttribute(handle, 38, ct.byref(ct.c_int(1)), 4)
-        return False
-    # 兼容路径：由系统决定何时显示瞬态背景。
-    if dwm.DwmSetWindowAttribute(handle, 38, ct.byref(ct.c_int(3)), 4):
-        return False
-    margins = (ct.c_int * 4)(-1, -1, -1, -1)
-    return dwm.DwmExtendFrameIntoClientArea(handle, ct.byref(margins)) == 0
-
-
 class WindowPos(ct.Structure):
     _fields_ = [("hwnd", wt.HWND), ("after", wt.HWND), ("x", ct.c_int), ("y", ct.c_int),
                 ("cx", ct.c_int), ("cy", ct.c_int), ("flags", wt.UINT)]
@@ -82,9 +34,15 @@ class WindowPos(ct.Structure):
 class WindowFrame:
     def __init__(self, form):
         from System import Action
+        from System.Windows.Forms import Timer
 
         self.form = form
         self.hwnd = form.Handle.ToInt64()
+        self._low_memory = False
+        self._idle = Timer()
+        self._idle.Interval = 3000
+        self._idle.Tick += self._trim
+        form.FormClosed += lambda *_: self._idle.Dispose()
         self.custom = False
         self.dock = None
         self.last = None
@@ -93,8 +51,8 @@ class WindowFrame:
         self._callback = SUBCLASS(self._proc)
         self._invoke = Action(self._toggle_pin)
         self._dark = bool(form.is_dark_theme())
-        self._refresh_material = Action(self._material)
-        self._material()
+        self._refresh_theme = Action(self._apply_theme)
+        self._apply_theme()
         # 在 WinForms 第一次 Show 之前更新边框，避免启动时闪过系统标题栏。
         self.installed = bool(install(self.hwnd, self._callback, 1, 0))
         if self.installed:
@@ -108,28 +66,47 @@ class WindowFrame:
         view.NavigationCompleted += self._ready
         form.Resize += self._sync
 
+    def _memory_target(self, low):
+        try:
+            from Microsoft.Web.WebView2.Core import CoreWebView2MemoryUsageTargetLevel as Level
+            self.form.webview.CoreWebView2.MemoryUsageTargetLevel = Level.Low if low else Level.Normal
+            self._low_memory = low
+        except Exception:
+            # 旧版 WebView2 不支持该提示，仍按原逻辑暂停页面刷新。
+            pass
+
+    def _trim(self, *_):
+        self._idle.Stop()
+        if (not self.form.Disposing and not self.form.IsDisposed
+                and (gui.IsIconic(self.hwnd) or not gui.IsWindowVisible(self.hwnd))):
+            self._memory_target(True)
+
+    def _sync_memory(self):
+        # 短暂收起或连续悬停预览时避免反复回收。恢复显示时立即恢复普通内存目标。
+        if gui.IsIconic(self.hwnd) or not gui.IsWindowVisible(self.hwnd):
+            if not self._low_memory and not self._idle.Enabled:
+                self._idle.Start()
+        else:
+            self._idle.Stop()
+            if self._low_memory:
+                self._memory_target(False)
+
     def _refresh_frame(self):
         gui.SetWindowPos(self.hwnd, 0, 0, 0, 0, 0, con.SWP_FRAMECHANGED | con.SWP_NOMOVE |
                          con.SWP_NOSIZE | con.SWP_NOZORDER | con.SWP_NOACTIVATE)
 
-    def _material(self):
-        from System.Drawing import Color, ColorTranslator
+    def _apply_theme(self):
+        from System.Drawing import ColorTranslator
 
         if self.form.Disposing or self.form.IsDisposed:
             return
-        view = self.form.webview
-        enabled = transparency_enabled()
-        if set_backdrop(self.hwnd, self._dark, enabled):
-            # 使用系统合成时，让 WebView 的透明区域透出窗口材质。
-            self.form.BackColor = Color.Black
-            view.DefaultBackgroundColor = Color.Transparent
-            self.material = "glass"
-        else:
-            color = ColorTranslator.FromHtml("#101524" if self._dark else "#f2f5fc")
-            self.form.BackColor = view.DefaultBackgroundColor = color
-            self.material = "local" if enabled else "solid"
-        if view.CoreWebView2 is not None:
-            view.CoreWebView2.PostWebMessageAsString("loadguard:material:" + self.material)
+        # WebView 首帧和窗口重绘期间也使用不透明底色。
+        color = ColorTranslator.FromHtml("#0c1428" if self._dark else "#e4edf9")
+        self.form.BackColor = self.form.webview.DefaultBackgroundColor = color
+        if sys.getwindowsversion().build >= 22621:
+            # DWMWA_USE_IMMERSIVE_DARK_MODE 仅同步原生边框的深浅色。
+            dark = ct.c_int(self._dark)
+            ct.windll.dwmapi.DwmSetWindowAttribute(wt.HWND(self.hwnd), 20, ct.byref(dark), ct.sizeof(dark))
 
     def _enable(self, *_):
         core = self.form.webview.CoreWebView2
@@ -173,8 +150,10 @@ class WindowFrame:
             remove(hwnd, self._callback, key)
         if key == 2:
             return forward(hwnd, msg, wparam, lparam)
-        if msg == con.WM_SETTINGCHANGE and not self.form.Disposing:
-            self.form.BeginInvoke(self._refresh_material)
+        if msg == con.WM_WINDOWPOSCHANGED and lparam and not self.form.Disposing:
+            # 贴边收纳直接操作原生窗口，WinForms 的 VisibleChanged 可能不会触发。
+            if WindowPos.from_address(lparam).flags & (con.SWP_SHOWWINDOW | con.SWP_HIDEWINDOW):
+                self._sync_memory()
         if not self.custom:
             return forward(hwnd, msg, wparam, lparam)
         if msg == con.WM_NCCALCSIZE and lparam:
@@ -208,12 +187,15 @@ class WindowFrame:
     def _ready(self, *_):
         self.last = None
         self._sync()
-        self._material()
+        self._apply_theme()
         if self.dock and self.installed:
             self.dock.direction(force=True)
 
     def _sync(self, *_):
-        if self.form.Disposing or self.form.IsDisposed or gui.IsIconic(self.hwnd):
+        if self.form.Disposing or self.form.IsDisposed:
+            return
+        self._sync_memory()
+        if gui.IsIconic(self.hwnd):
             return
         state = (self.custom, bool(self.form.TopMost), bool(zoomed(self.hwnd)))
         if state == self.last:
@@ -233,12 +215,12 @@ class WindowFrame:
 
     def send(self, action):
         """页面只能控制当前窗口。窗口句柄和系统命令全部在本机确定。"""
-        if action == "dock" and self.dock and self.installed:
+        if action in ("dock", "dismissPeek") and self.dock and self.installed:
             from System import Action
-            self.form.BeginInvoke(Action(self.dock.collapse))
+            self.form.BeginInvoke(Action(lambda: self.dock.collapse(preview_only=action == "dismissPeek")))
         elif action in ("dark", "light"):
             self._dark = action == "dark"
-            self.form.BeginInvoke(self._refresh_material)
+            self.form.BeginInvoke(self._refresh_theme)
         elif action == "pin":
             self.form.BeginInvoke(self._invoke)
         elif action == "minimize":

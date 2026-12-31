@@ -8,17 +8,21 @@
 *{box-sizing:border-box}
 html,body{margin:0;font:14px/1.5 var(--font-sans,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif);color:var(--ink);font-variant-numeric:tabular-nums}
 html:not([data-mode=snapshot]){background:var(--bg);scrollbar-gutter:stable}
-/* 桌面端将滚动槽放在内容层内。固定的玻璃底图仍铺满整个窗口，包括滚动条下方。 */
+/* 桌面端将滚动槽放在内容层内，窗口底色覆盖整个客户区。 */
 html[data-mode=desktop]{overflow:hidden;scrollbar-gutter:auto}
 html[data-mode=desktop] body{height:100vh;overflow:auto;scrollbar-gutter:stable;scrollbar-width:inherit;scroll-padding-top:inherit}
 button{border:0;background:none;cursor:pointer;font:inherit;color:inherit;padding:0}
 button:focus-visible,summary:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+/* 紧凑控件的间隙比外描边窄，焦点环留在当前操作内。 */
+:is(nav,.seg,#customItems) button:focus-visible,.window-key:focus-visible,.tool:focus-visible,
+.session-link:focus-visible,.session-project summary:focus-visible{outline-width:2px;outline-offset:-2px}
 button:hover{filter:brightness(.93)}button:active{opacity:.8}
 h1,h2,h3,p{margin:0}h1{font-size:23px;font-weight:650;letter-spacing:.2px}h2{font-size:16px;font-weight:650}small,.sub{font-size:12px;color:var(--sub)}strong{font-weight:650}
 svg.ic{display:inline-block;vertical-align:middle;width:20px;height:20px;stroke:currentColor;fill:none;stroke-linejoin:round;stroke-linecap:round;stroke-width:1.8;flex:none}
 [hidden]{display:none!important}
 .flex,.between{display:flex;align-items:center;gap:9px}.between{justify-content:space-between}.wrap{flex-wrap:wrap}
-#layout{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);max-width:1440px;margin:auto}
+body{--layout-width:1440px}
+#layout{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);max-width:var(--layout-width);margin:auto}
 aside{position:sticky;top:0;align-self:start;display:flex;align-items:center;flex-direction:column;gap:26px;padding:15px 0 18px}
 #brand{display:flex;align-items:center;gap:8px}
 #logo{display:block;width:42px;height:42px;filter:drop-shadow(0 3px 4px #14247324)}
@@ -54,7 +58,7 @@ header{min-height:42px;margin-bottom:11px}
 #notice{margin-bottom:12px;color:var(--warm)}#notice:empty{display:none}
 .stack{display:grid;gap:13px;min-width:0}.stack>*{min-width:0}
 .card{padding:17px 20px;border-radius:var(--round);background:var(--card-bg)}
-#banner{position:relative;overflow:hidden;display:flex;gap:16px;align-items:center;min-height:90px;padding:16px 20px;background:color-mix(in srgb,var(--health) 8%,var(--card-bg));border-radius:var(--round)}
+#banner{position:relative;overflow:hidden;overflow-wrap:anywhere;display:flex;gap:16px;align-items:center;min-height:90px;padding:16px 20px;background:color-mix(in srgb,var(--health) 8%,var(--card-bg));border-radius:var(--round)}
 #banner .medal{display:grid;place-items:center;width:52px;height:52px;border-radius:18px;flex:none;background:color-mix(in srgb,var(--health) 12%,var(--card-bg));color:var(--health)}
 #banner .medal .ic{width:32px;height:32px;stroke-width:1.7}
 #banner h2{font-size:20px;line-height:1.5;letter-spacing:.2px;color:var(--health)}
@@ -100,6 +104,8 @@ header{min-height:42px;margin-bottom:11px}
 .rule p{color:var(--sub);margin-top:4px;line-height:1.7;font-size:13px}
 #activity .item,#log .item{padding:10px 0}#log .info small{font-size:13px;line-height:1.65}
 #summaryProjects .item{padding-top:10px;padding-bottom:9px}#summaryProjects .item:last-child{padding-bottom:0}
+#summaryProjects>.between{flex-wrap:wrap}
+#more{margin-left:auto;white-space:nowrap}
 [data-mode=snapshot] main{padding:0}[data-mode=snapshot] #layout{grid-template-columns:1fr}[data-mode=snapshot] #brand,[data-mode=snapshot] #tools{display:none}
 [data-mode=snapshot] aside{position:static;display:block;padding:0 0 10px}
 [data-mode=snapshot] .card{border:1px solid var(--borderline)}
@@ -111,7 +117,7 @@ header{min-height:42px;margin-bottom:11px}
 [data-mode=snapshot] header{display:none}
 @media(max-width:850px){:root{--rail:72px}.card{padding:16px}main{padding:14px 16px 20px 7px}.metric{padding:12px}.stack{gap:11px}#metrics{gap:9px}#guard{min-width:140px;padding-left:14px}.charthead{gap:8px}#banner{padding:14px 16px;gap:12px}}
 @media(max-width:680px){
-#layout{display:block}aside{position:static;padding:12px 12px 0;flex-direction:row;gap:10px}#logo{width:34px;height:34px}nav{display:flex;flex:1;gap:4px;justify-content:space-evenly}nav button{flex:1;gap:3px}nav .slot{height:31px;width:53px}main{padding:12px}header{margin-bottom:8px}h1{font-size:19px}
+#layout{display:block}aside{position:static;padding:12px 12px 0;flex-direction:row;gap:10px}#logo{width:34px;height:34px}nav{display:flex;flex:1;gap:4px;justify-content:space-evenly}nav button{flex:1;gap:3px}nav .slot{height:31px;width:100%;max-width:53px}main{padding:12px}header{margin-bottom:8px}h1{font-size:19px}
 #metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.spark{margin:0;position:absolute;right:10px;bottom:13px;width:32%;height:21px}
 .metric b{font-size:22px}.mvalue{margin-top:6px}.metric em{font-size:11px}
 #banner{display:grid;grid-template-columns:auto 1fr;gap:8px 12px}#banner h2{font-size:17px}#banner .medal{width:44px;height:44px;border-radius:15px}#banner .medal .ic{width:26px;height:26px}#action{font-size:12px}
@@ -125,7 +131,24 @@ header{min-height:42px;margin-bottom:11px}
 [data-mode=snapshot] nav .ic{width:17px;height:17px}
 [data-mode=snapshot] #action{line-height:1.6}
 }
-@media(max-width:390px){.spark{display:none}.metric{padding:10px 12px}.metric b{font-size:23px}.metric em{font-size:12px}.mlabel{font-size:12px}.item .tile{width:31px;height:31px}.tool{width:28px}.tag{font-size:11px;padding:3px 7px}}
+@media(max-width:500px){
+ /* 六项读数固定分成两排，读数更新时不挤动下方的趋势图。 */
+ #gpuDetail{display:grid;grid-template-columns:repeat(3,auto);gap:4px 8px}
+ #gpuDetail small:nth-child(3n+2){text-align:center}
+ #gpuDetail small:nth-child(3n){text-align:right}
+ /* 把状态放在用量下方，给应用名和说明留出完整的一列。 */
+ .item:has(.tag~.usage){
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;row-gap:3px;
+  & :is(.tile,.info){grid-row:1/3}
+  & .usage{grid-area:1/3;align-self:end}
+  & .tag{grid-area:2/3;align-self:start;justify-self:end}
+ }
+}
+@media(max-width:390px){
+ .spark{display:none}.metric{padding:10px 12px}.metric b{font-size:23px}.metric em{font-size:12px}.mlabel{font-size:12px}.item .tile{width:31px;height:31px}.tool{width:28px}.tag{font-size:11px;padding:3px 7px}
+ #summaryTitle{font-size:14px}#summaryProjects>.between,#summaryProjects .flex{gap:5px}#more{padding-inline:0}
+ #periods,#appSort{width:100%}
+}
 #modeGroup{display:flex;align-items:center;gap:14px}
 #modeSwitch{background:var(--soft);border:1px solid var(--borderline)}
 #modeSwitch button{display:inline-flex;gap:6px;align-items:center;padding:5px 13px}
@@ -147,30 +170,60 @@ header{min-height:42px;margin-bottom:11px}
 #newEntry{margin:10px 0;display:flex;gap:8px}
 #exe{flex:1;min-width:0;padding:9px 14px;border:1px solid var(--borderline);border-radius:22px;background:var(--bg);color:var(--ink);font:inherit;font-size:13px}
 #exe:focus{outline:2px solid var(--blue)}
-#customItems button{padding:1px 2px 1px 7px;color:var(--sub)}
+#customItems .tag:has(button){display:flex;align-items:center;gap:5px;min-width:0;padding-right:4px}
+#customItems button{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;color:var(--sub)}
+#customItems button:enabled:hover{background:var(--soft);color:var(--ink)}
 #customItems .ic{width:15px;height:15px;stroke-width:2.5}
 #scheduleMessage{display:block;color:var(--warm);margin-top:5px}
 @media(max-width:850px){#modeSwitch button{padding:5px 10px}#modeSwitch .ic{display:none}#modeGroup{gap:8px}}
 @media(max-width:680px){header{flex-wrap:wrap;gap:6px}#modeGroup{display:contents}#modeSwitch{order:3;width:100%}#modeSwitch button{flex:1;justify-content:center}#modeSwitch .ic{display:block}#programs>div{grid-template-columns:1fr;gap:1px}}
-@media(max-width:350px){#modeSwitch .ic{display:none}nav .slot{width:42px}#logo{width:27px;height:27px}}
+@media(max-width:350px){#modeSwitch .ic{display:none}#logo{width:27px;height:27px}}
 #go-sessions{position:relative}
 #sessionBadge{position:absolute;right:12px;top:50%;transform:translateY(-50%);min-width:20px;padding:1px 5px;border-radius:12px;font-size:11px;background:var(--blue);color:var(--card-bg)}
 #sessionBadge.done{background:var(--good)}
-@media(max-width:959px){#sessionBadge{right:0;top:5px;box-shadow:0 0 0 2px var(--bg)}}
-@media(max-width:680px){#go-sessions .slot{max-width:100%}html[data-mode=desktop] nav .slot{width:100%}}
+@media(width < 960px){
+ #go-sessions{grid-template-columns:minmax(0,1fr)}
+ #go-sessions .slot{display:flex;align-items:center;justify-content:center;gap:2px;min-width:0;padding-inline:2px}
+ #go-sessions .ic{flex-shrink:1;min-width:0}
+ #sessionBadge{position:static;transform:none;min-width:16px;padding:0 4px;font-size:10px;line-height:16px}
+}
+@media(max-width:390px){#sessionBadge{min-width:15px;line-height:15px;padding-inline:2px}}
 .session-head{margin-bottom:8px}
+#sessionView{margin-left:auto}
+.session-project+.session-project{margin-top:12px}
+.session-project summary{display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;padding:6px 10px;border-radius:12px;background:var(--soft);color:var(--blue);font-size:13px}
+.session-project summary::-webkit-details-marker{display:none}
+.session-project summary:hover{background:var(--chip)}
+.session-project summary b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:650}
+.session-project summary .ic{width:17px;height:17px}
+.session-project summary .ic:last-child{color:var(--sub);width:15px;height:15px}
+.session-project[open] summary{margin-bottom:6px}
+.session-project[open] summary .ic:last-child{transform:rotate(90deg)}
+.session-project .project-count{min-width:20px;padding:0 6px;border-radius:10px;background:var(--soft);color:var(--sub);font-size:12px;text-align:center}
+.session-project .project-wait{margin-left:auto;white-space:nowrap;color:var(--warm);font-size:12px;font-weight:600}
+.session-project .session-link{padding-block:6px}
+.session-project .session-link small:empty{display:none}
 #sessionSound{display:flex;align-items:center;gap:8px;color:var(--sub);font-size:12px;padding:5px 0 5px 7px}
 #sessionSound i{display:flex;align-items:center;width:32px;height:19px;background:var(--sub);border-radius:15px;padding:3px}
 #sessionSound i:before{content:"";width:13px;height:13px;border-radius:50%;background:var(--card-bg)}
 #sessionSound[aria-checked=true] i{background:var(--blue);justify-content:flex-end}
-#sessionRecent{background:color-mix(in srgb,var(--good) 7%,var(--card-bg));color:var(--good)}
+#sessionRecent{container-type:inline-size;background:color-mix(in srgb,var(--good) 7%,var(--card-bg));color:var(--good)}
 #sessionRecent .tag{background:var(--card-bg);color:inherit}
+#sessionDone{margin-right:auto}
+#sessionClear{display:flex;align-items:center;gap:5px;padding:5px 10px;border-radius:16px;font-size:12px;font-weight:600;white-space:nowrap;background:color-mix(in srgb,currentColor 9%,transparent)}
+#sessionClear .ic{width:16px;height:16px}
+#sessionClear:is(:hover,:focus-visible){background:color-mix(in srgb,currentColor 17%,transparent)}
 .session-row{--tone:var(--blue);display:flex;align-items:center;gap:5px}
 .session-row+.session-row{border-top:1px solid var(--borderline)}
+#sessionList .session-row+.session-row{margin-top:3px;padding-top:3px}
 .session-row.wait{--tone:var(--warm)}
-#sessionRecent .session-row{--tone:var(--good)}
+#sessionAlerts .session-row{--tone:var(--good);--inset:8px;position:relative;isolation:isolate;padding-right:var(--inset)}
+/* 打开会话和移除提醒共用整行高亮，两个按钮仍各自接收点击和键盘焦点。 */
+#sessionAlerts .session-row::before{content:"";position:absolute;inset:3px 0;z-index:-1;pointer-events:none;border-radius:15px}
+#sessionAlerts .session-link{padding-inline:var(--inset)}
+#sessionAlerts .session-detail{min-width:0}
 .session-link{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:13px;flex:1;min-width:0;padding:12px 7px;text-align:left;border-radius:13px}
-.session-link:hover,.session-dismiss:hover{background:color-mix(in srgb,var(--tone) 7%,transparent)}
+#sessionAlerts .session-row:is(:hover,:has(:focus-visible))::before,#sessionList .session-link:hover{background:color-mix(in srgb,var(--tone) 9%,transparent)}
 .session-icon{display:grid;place-items:center;width:38px;height:38px;color:var(--tone);background:color-mix(in srgb,var(--tone) 10%,transparent);border-radius:14px}
 .session-ring{width:25px;height:25px;transform:rotate(-90deg);fill:none;stroke:currentColor;stroke-width:3}
 .session-link strong,.session-link small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -178,17 +231,20 @@ header{min-height:42px;margin-bottom:11px}
 .session-link small{margin-top:3px}
 .session-detail{min-width:68px;font-size:12px;text-align:right;color:var(--tone);font-weight:600}
 .session-detail time{display:block;color:var(--sub);font-weight:400;margin-top:3px}
-.session-dismiss{color:var(--sub);padding:7px;border-radius:50%}
+.session-dismiss{display:grid;place-items:center;flex:none;color:var(--sub);padding:7px;border-radius:50%}
+.session-dismiss:is(:hover,:focus-visible){background:color-mix(in srgb,var(--tone) 14%,transparent);color:var(--tone)}
 .session-dismiss .ic{width:16px;height:16px}
 #sessionError,#sessionAction{color:var(--warm);font-size:13px}
 #sessions p:empty{display:none}
 #sessionEmpty{padding:33px 0;text-align:center;color:var(--sub)}
 #sessionEmpty small{display:block;margin-top:4px}
-@media(max-width:570px){.session-link{padding:10px 0;gap:9px}.session-icon{width:33px;height:33px;border-radius:12px}.session-dismiss{padding:5px}}
-@media(min-width:681px) and (max-width:959px) and (max-height:570px){html[data-mode=desktop] nav{gap:8px}}
+@media(max-width:570px){#sessionAlerts .session-row{--inset:5px}.session-link{padding:10px 5px;gap:9px}.session-icon{width:33px;height:33px;border-radius:12px}.session-dismiss{padding:5px}}
+@media(width > 680px) and (max-height:500px){
+ html:not([data-mode=snapshot]) aside{max-height:calc(100vh - var(--bar-height,0px));overflow-y:auto;scrollbar-width:none}
+}
 /* 桌面窗口沿用面板的背景、主题和品牌。只把非交互区域交给 Windows 拖动。 */
-html[data-frame=custom]{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--sub) 46%,var(--bg)) var(--bg);scroll-padding-top:48px}
-#windowBar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;height:44px;padding:4px 7px 0 15px;background:var(--bg);user-select:none;-webkit-app-region:drag}
+html[data-frame=custom]{--bar-height:44px;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--sub) 46%,var(--bg)) var(--bg);scroll-padding-top:calc(var(--bar-height) + 4px)}
+#windowBar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;height:var(--bar-height);padding:4px 7px 0 15px;background:var(--bg);user-select:none;-webkit-app-region:drag}
 #windowBar #brand{gap:7px}
 #windowBar #logo{width:27px;height:27px}
 #windowBar #wordmark{display:block;font-size:16px;letter-spacing:-.55px}
@@ -204,42 +260,46 @@ html[data-frame=custom]{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,v
 #windowDock .ic{width:19px;height:19px;stroke-width:2}
 #windowDock[data-edge=left] .ic{transform:scaleX(-1)}
 @media(max-width:380px){#windowBar #wordmark{display:none}.window-key{width:32px}}
-#windowPin .ic{width:19px;height:19px;transition:transform .15s}
+#windowPin .ic{width:19px;height:19px}
 #windowPin[aria-pressed=false] .ic{transform:rotate(36deg)}
 #windowPin[aria-pressed=true]{background:var(--chip);color:var(--blue)}
 #windowPin[aria-pressed=true] .ic path:first-child{fill:currentColor;opacity:.25}
 #windowActions .divider{height:16px;width:1px;margin:0 6px;background:var(--borderline)}
 #resizeTop{position:absolute;inset:0 0 auto;height:5px;cursor:ns-resize}
-[data-frame=custom] aside{top:44px}
+[data-frame=custom] aside{top:var(--bar-height)}
 @media(max-width:680px){
  [data-frame=custom] aside{padding-top:5px}
  [data-frame=custom] nav{gap:6px}
  [data-frame=custom] .session-link{padding-block:7px}
 }
 @media(min-width:1020px){
- html[data-frame=custom]{scroll-padding-top:69px}
- #windowBar{height:65px;padding:4px 14px 0 20px;gap:12px}
- #windowBar #brand{width:max(150px,calc((100vw - 1440px)/2 + 150px))}
+ html[data-frame=custom]{--bar-height:65px}
+ /* 与正文使用同一可用宽度，避免把滚动槽也计入居中偏移。 */
+ #windowBar{padding:4px 0 0}
+ #windowBar #brand{padding-left:20px;width:calc(var(--rail) + max(0px,(100% - var(--layout-width))/2))}
+ #windowActions{margin-right:14px}
  #windowBar #logo{width:33px;height:33px}
  #windowBar #wordmark{font-size:18px}
  #windowBar header{margin:0;flex:1;gap:10px}
  #windowBar #tools{margin-right:4px}
- html[data-frame=custom] aside{top:65px;padding-top:4px}
+ html[data-frame=custom] aside{padding-top:4px}
  html[data-frame=custom] main{padding-top:4px}
 }
 </style>
 <link rel="stylesheet" href="glass.css">
+<script src="hints.js"></script>
+<!-- desktop-studio -->
 </head>
 <body>
 <div id="windowBar" hidden>
 <div id="resizeTop" aria-hidden="true"></div>
 <div id="windowActions" role="group" aria-label="窗口控制">
-<button id="windowDock" class="window-key" data-icon="dock" aria-label="靠边收起" title="靠边收起" hidden></button>
-<button id="windowPin" class="window-key" data-icon="pin" aria-pressed="false" aria-label="窗口置顶" title="窗口置顶"></button>
+<button id="windowDock" class="window-key" data-icon="dock" aria-label="靠边收起" data-hint="靠边收起" hidden></button>
+<button id="windowPin" class="window-key" data-icon="pin" aria-pressed="false" aria-label="窗口置顶" data-hint="窗口置顶"></button>
 <span class="divider"></span>
-<button id="windowMin" class="window-key" data-icon="minimize" aria-label="最小化" title="最小化"></button>
-<button id="windowMax" class="window-key" data-icon="maximize" aria-label="最大化" title="最大化"></button>
-<button id="windowClose" class="window-key" data-icon="close" aria-label="关闭面板" title="关闭面板，后台监控继续运行"></button>
+<button id="windowMin" class="window-key" data-icon="minimize" aria-label="最小化" data-hint="最小化"></button>
+<button id="windowMax" class="window-key" data-icon="maximize" aria-label="最大化" data-hint="最大化"></button>
+<button id="windowClose" class="window-key" data-icon="close" aria-label="关闭面板" data-hint="关闭面板，后台监控继续运行"></button>
 </div></div>
 <div id="layout">
 <aside><div id="brand"><img id="logo" src="brand/loadguard.svg" width="42" height="42" alt="LoadGuard"><span id="wordmark" aria-hidden="true">Load<span>Guard</span></span></div><nav id="nav" aria-label="主导航"></nav></aside>
@@ -248,8 +308,8 @@ html[data-frame=custom]{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,v
 <div id="modeSwitch" class="seg" role="group" aria-label="调度模式"><button><span data-icon="sun"></span>日常</button><button><span data-icon="render"></span>渲染</button><button><span data-icon="unattended"></span>无人值守</button></div>
 </div><div id="tools" class="flex">
 <div id="statusline"><i class="signal"></i><span id="modeHint" role="status"></span><span id="time">连接中</span></div>
-<button class="tool" id="refresh" title="立即刷新" aria-label="立即刷新" data-icon="refresh"></button>
-<button class="tool" id="theme" title="切换明暗主题" aria-label="切换明暗主题" data-icon="moon"></button>
+<button class="tool" id="refresh" data-hint="立即刷新" aria-label="立即刷新" data-icon="refresh"></button>
+<button class="tool" id="theme" data-hint="切换明暗主题" aria-label="切换明暗主题" data-icon="moon"></button>
 </div></header>
 <div class="between wrap" id="filebar" hidden><small>选择「runtime」里的「负载监控状态.json」</small><div class="flex"><button class="fill" id="connect">连接本机数据</button><button id="detach" class="text" hidden>断开</button></div></div>
 <div role="status" id="notice"></div>
@@ -260,6 +320,7 @@ html[data-frame=custom]{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,v
 <div id="guard"><div><span data-icon="desktop"></span><span id="remote"></span></div><div><span data-icon="shield"></span><span id="gate"></span></div></div>
 </div>
 <div id="metrics" aria-label="选择趋势指标"></div>
+<div class="between wrap" id="gpuDetail" aria-label="显卡实时读数"></div>
 <div class="card">
 <div class="between" id="chartbar"><div class="charthead"><h2 id="chartTitle">负载趋势</h2><small id="range"></small><small id="rule" class="legend"></small></div><div id="periods" class="seg"><button>1 分钟</button><button>5 分钟</button><button>15 分钟</button></div></div>
 <div id="plot"><svg id="chart" role="img" aria-label="资源使用趋势"></svg><span id="mark" hidden></span><span id="tip" hidden></span></div>
@@ -270,18 +331,59 @@ html[data-frame=custom]{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,v
 <section id="sessions" class="stack" hidden>
 <p id="sessionError" role="status"></p><p id="sessionAction" role="status"></p>
 <div id="sessionRecent" class="card" hidden>
-<div class="flex session-head"><h2>完成提醒</h2><span class="tag" id="sessionDone"></span></div>
+<div class="flex wrap session-head"><h2>完成提醒</h2><span class="tag" id="sessionDone"></span>
+<button id="sessionClear" aria-label="全部清除完成提醒" data-hint="仅清除当前提醒，保留 T3 会话"><span data-icon="clearList"></span>全部清除</button></div>
 <div id="sessionAlerts" aria-live="polite"></div>
 </div>
-<div class="card">
-<div class="between session-head">
-<div class="flex"><h2>进行中的 T3 会话</h2><span class="tag" id="sessionCount">…</span></div>
-<button id="sessionSound" role="switch" aria-checked="false" title="本次打开面板期间有效">完成提示音<i></i></button>
+<div class="card" id="sessionCurrent">
+<div class="between session-head wrap">
+<div class="flex"><h2 id="sessionHeading">进行中的 T3 会话</h2><span class="tag" id="sessionCount">…</span></div>
+<div class="seg" id="sessionView" role="group" aria-label="会话显示方式"><button>按项目</button><button>列表</button><button>工作室</button></div>
+<button id="sessionSound" role="switch" aria-checked="false" aria-label="完成提示音" data-hint="本次打开面板期间有效"><span><span>完成</span>提示音</span><i></i></button>
+<button id="studioAlerts" class="tag" data-hint="查看完成提醒" hidden></button>
+<button id="studioFocus" aria-pressed="false" data-hint="沉浸模式 · Esc 退出" hidden><span data-icon="expand"></span><span>沉浸</span></button>
 </div>
 <div id="sessionList"></div>
+<div id="sessionStudio" hidden>
+<div class="studio-layout">
+<div class="studio-room">
+<div class="studio-window">
+<canvas aria-hidden="true"></canvas>
+<div class="studio-tools">
+<button id="studioWait" data-hint="定位下一项待处理的会话" hidden></button>
+<button id="studioLayout" aria-haspopup="dialog" aria-expanded="false" aria-controls="layoutPanel" aria-label="工作桌布局"><span data-icon="apps"></span><span>布局</span></button>
+<div id="studioPlayback" role="group" aria-label="工作室动画">
+<select id="studioMotionMode" aria-label="动画模式">
+<option value="continuous">持续动画</option>
+<option value="auto">自动节能</option>
+<option value="smooth">流畅优先</option>
+<option value="paused">暂停动画</option>
+</select>
+<button id="studioMotion" aria-label="暂停动画"></button>
+</div>
+</div>
+</div>
+<div id="studioFloor" role="group" aria-label="会话工位"></div>
+</div>
+<div id="studioDetail" role="region" aria-label="会话详情" hidden>
+<div class="between"><b id="studioActivity"></b><button id="studioClose" class="tool" aria-label="关闭会话详情" data-hint="关闭会话详情" data-icon="close"></button></div>
+<canvas id="studioPreview" width="0" height="0" aria-hidden="true" hidden></canvas>
+<h3 id="studioTitle"></h3>
+<div class="studio-meta"><span id="studioProject"></span><time id="studioElapsed" class="desk-clock"></time></div>
+<div id="studioPlan" hidden><div class="between"><strong>任务计划</strong><span id="studioCount"></span></div>
+<progress id="studioProgress"></progress></div>
+<p id="studioStep"></p>
+<div id="studioTeam">
+<div class="between"><strong>本轮 Agent</strong><span id="studioTeamCount"></span></div>
+<ul id="studioAgents" aria-label="主角色和直属助手"></ul>
+</div>
+<button id="studioOpen">返回 T3 <span data-icon="right"></span></button>
+</div>
+</div>
+</div>
 <div id="sessionEmpty">正在读取本机会话…</div>
 </div>
-<small>点击会话返回 T3。最小化继续跟踪，关闭后停止。最多保留 5 条提醒。</small>
+<small><span id="sessionHint">点击会话返回 T3。</span>最小化继续跟踪，关闭后停止。最多保留 5 条提醒。</small>
 </section>
 <section id="apps" class="stack" hidden>
 <div class="card">
@@ -298,25 +400,46 @@ html[data-frame=custom]{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,v
 <div class="list rows" id="jobs"></div><p class="notes" style="margin-top:14px"><span id="otherJobs"></span>项目占用仅统计测试浏览器。内存为工作集之和，可能包含共享页。</p></div>
 <div class="card"><div class="between"><h2>测试活动</h2><small>退出不等于任务完成</small></div><div class="list rows" id="activity"></div></div>
 </section>
-<section id="events" class="stack" hidden><div class="card"><div class="between wrap"><h2>本机记录</h2><div class="seg" id="filters"><button>全部</button><button>异常</button><button>恢复</button></div></div><div id="log" class="list rows"></div></div></section>
+<section id="events" class="stack" hidden><div class="card"><div class="between wrap"><h2>本机记录</h2><div class="seg" id="filters"><button>全部</button><button>异常</button><button>恢复</button></div></div>
+<p class="notes" id="recorderState"></p>
+<div id="log" class="list rows"></div></div></section>
 <section id="rules" class="stack" hidden>
 <div class="card" id="scheduleCard">
 <div class="between wrap"><div class="flex"><h2>渲染白名单</h2><span class="tag" id="safeCount"></span></div><small>所有模式生效</small></div>
 <p id="scheduleNote" class="notes"></p>
+<label class="flex"><input id="blenderLimit" type="checkbox">加急时允许限制 Blender 后台渲染</label>
+<p class="notes">仅对核实的无窗口后台渲染临时限核并降低调度优先级。保留前台窗口、自定义保护和其他渲染白名单。</p>
 <div id="protectedNow"></div>
 <details id="fixed"><summary><span data-icon="right"></span>内置保护 · 查看进程名</summary><div id="programs"></div></details>
 <div class="between wrap"><strong>自定义保护</strong><small id="customCount"></small></div>
 <form id="newEntry"><input id="exe" autocomplete="off" spellcheck="false" maxlength="95" placeholder="输入进程名，例如 render.exe" aria-label="添加受保护的进程名"><button type="submit" class="fill">添加</button></form>
 <div id="customItems"></div><small id="scheduleMessage" role="status"></small>
 </div>
-<div class="card"><div class="between"><h2>救援状态</h2><span class="tag">静默运行</span></div><div id="guardList" class="list rows"></div></div>
+<div class="card"><div class="between"><h2>救援状态</h2><span class="tag">本机处理</span></div><div id="guardList" class="list rows"></div></div>
 <div class="card"><h2>如何保护任务</h2>
-<div class="rule"><span class="count">1</span><div><strong>优先保障操作</strong><p>日常模式在 CPU 达到 85% 或显卡达到 90% 时考虑降载。渲染模式提前至 70% 或 80%。无人值守只在可用内存 ≤ 2 GB 或提交量 ≥ 92% 时介入。超限持续 15 秒才降载，稳定回落 60 秒后恢复。</p></div></div>
-<div class="rule"><span class="count">2</span><div><strong>限制新增测试的资源</strong><p>保护期间严重压力持续 30 秒，新测试的渲染进程共用约四分之一逻辑核。现有测试继续运行。</p></div></div>
+<div class="rule"><span class="count">1</span><div><strong>优先保障操作</strong><p>日常模式在 CPU 达到 85% 或显卡达到 90% 时考虑降载。渲染模式提前至 70% 或 80%。无人值守在 CPU ≥ 90%、显卡 ≥ 95%、可用内存 ≤ 3 GB 或提交量 ≥ 85% 时介入。超限持续 15 秒才降载，稳定回落 60 秒后恢复。</p></div></div>
+<div class="rule"><span class="count">2</span><div><strong>加急时限制后台任务并发</strong><p>提交量 ≥ 90%、可用内存 ≤ 1.5 GB、热点 ≥ 100°C，或 CPU ≥ 85% 且显卡 ≥ 90%，持续 5 秒后限核。提交量 ≥ 97% 或可用内存不足 1 GB 时立即介入。符合条件的任务共用 2 个逻辑核，压力解除 60 秒后撤销加急限制。</p></div></div>
 <div class="rule"><span class="count">3</span><div><strong>优先恢复 UU 远程</strong><p>服务停止或远控进程缺失持续一分钟，尝试启动缺失的组件。运行中的客户端不会被强行关闭。服务运行不代表网络一定畅通。</p></div></div>
-<div class="rule"><span class="count">4</span><div><strong>最后才申请正常重启</strong><p>可用内存低于 1 GB 且提交量超过 95%，桌面失去响应，降载和 UU 恢复都无效。以上条件须同时持续至少 5 分钟。</p><p>检测到操作、作业、未核实窗口或采样中断都会拦截。再观察 60 秒并复核，24 小时最多申请一次正常重启。程序可能阻止重启，未保存的内容仍有丢失风险。</p><p>右键托盘图标可停用应急重启。调度模式和白名单不会更改重启授权。</p></div></div>
+<div class="rule"><span class="count">4</span><div><strong>应急重启</strong>
+<p id="restartRule"></p>
+<p>右键托盘可停用应急重启或切换策略。24 小时最多请求一次正常重启。应用可以拦截，未保存的内容仍可能丢失。</p></div></div>
 </div></section>
-</main></div><script>
+</main></div>
+<div id="panelHint" role="tooltip" hidden></div>
+<div id="layoutPanel" role="dialog" aria-labelledby="layoutHeading" hidden>
+<div class="between"><h2 id="layoutHeading">工作桌布局</h2><button id="layoutClose" data-icon="close" aria-label="关闭布局设置"></button></div>
+<div id="layoutModes" role="group" aria-label="排列方式"><button>自动</button><button>固定列数</button><button>全览</button></div>
+<span>每行列数</span>
+<div id="layoutColumns" role="group" aria-label="每行列数"></div>
+<div class="between"><label for="layoutZoom">工作桌大小</label><button id="layoutPercent" aria-label="恢复到 100%">100%</button></div>
+<div class="flex"><button id="layoutMinus" aria-label="缩小工作桌">−</button><input id="layoutZoom" type="range" min="40" max="150" step="5"><button id="layoutPlus" aria-label="放大工作桌">＋</button></div>
+<div id="layoutPresets" role="group" aria-label="缩放预设"></div>
+<strong>信息显示</strong>
+<div id="layoutLabels" role="group" aria-label="信息显示"><button>自动</button><button>完整</button><button>精简</button><button>极简</button></div>
+<div id="layoutResult" role="status"></div>
+<div class="between"><label><input id="layoutRemember" type="checkbox">记住布局偏好</label><button id="layoutReset">恢复默认</button></div>
+</div>
+<script>
 
 'use strict';
 const initial=null;
@@ -349,13 +472,17 @@ const icons={
  render:['m12 2 9 5v10l-9 5-9-5V7Zm-9 5 9 5 9-5m-9 5v10','M3 7l9 5v10l-9-5Z','M12 12l9-5v10l-9 5Z'],
  unattended:['M12 12C8 5 2 5 2 12s6 7 10 0 10-7 10 0-6 7-10 0Z','M12 12C8 5 2 5 2 12s6 7 10 0Z'],
  right:['M9 5.5l6.5 6.5L9 18.5'],
+ expand:['M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5'],
+ shrink:['M9 4v5H4m11-5v5h5m0 6h-5v5m-6 0v-5H4'],
  close:['m6 6 12 12M6 18 18 6'],
+ clearList:['M3 5h18M3 11h9M3 17h6m6-4 6 6m0-6-6 6'],
  cpu:['M8 5h8q3 0 3 3v8q0 3-3 3H8q-3 0-3-3V8q0-3 3-3ZM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3','M5 5h14v14H5Z','M10 9h4q1 0 1 1v4q0 1-1 1h-4q-1 0-1-1v-4q0-1 1-1Z'],
  gpu:['M2 4v14m0-12h17q3 0 3 3v6q0 2-2 2H2M7 17v2h8v-2m.5-7h3m-3 3h2','M2 6h17q3 0 3 3v6q0 2-2 2H2Z','M13 11.5a4 4 0 1 1-8 0 4 4 0 1 1 8 0m-2.5 0a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0'],
  ram:['M4 5h16q2 0 2 2v9H2V7q0-2 2-2ZM5 16v3h14v-3m-7 0v3','M2 5h20v11H2Z','M5 8h3v5H5zm5.5 0h3v5h-3zM16 8h3v5h-3Z'],
  commit:['m12 2 10 5-10 5L2 7Zm-10 10 10 5 10-5M2 17l10 5 10-5','M12 2 22 7 12 12 2 7Z'],
  clock:['M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2','M12 3a9 9 0 0 1 7.8 13.5L12 12Z'],
  play:['M6 5q0-2 2-1l12 7q1.7 1 0 2L8 20q-2 1-2-1Z','M6 3 21 12 6 21Z'],
+ pause:['M6 4h3v16H6zM15 4h3v16h-3z','M7 5v14M17 5v14'],
  stop:['M8 5h8q3 0 3 3v8q0 3-3 3H8q-3 0-3-3V8q0-3 3-3Z','M5 5h14v14H5Z']
 };
 function icon(name){
@@ -375,6 +502,7 @@ function placeLens(group,index){
  group.style.setProperty('--index',index);
 }
 const pageScroll=desktop?document.body:document.scrollingElement;
+const hints=createPanelHints($('panelHint'));
 if(!snapshot){
  matchMedia('(max-width:680px)').addEventListener('change',()=>$('nav').dataset.lens='still');
  if(desktop)pageScroll.addEventListener('scroll',()=>$('windowBar').classList.toggle('scrolled',pageScroll.scrollTop>0),{passive:true});
@@ -385,14 +513,22 @@ function press(container,selected){
  Array.from(el.children).forEach((b,i)=>b.setAttribute('aria-pressed',String(i===selected)));
  if(el.classList.contains('seg'))placeLens(el,selected);
 }
-function group(id,selected,fn){
+function group(id,selected,fn,content){
  press(id,selected);
- Array.from($(id).children).forEach((b,i)=>b.onclick=()=>{press(id,i);fn(i)});
+ Array.from($(id).children).forEach((b,i)=>b.onclick=()=>{
+  const changed=b.getAttribute('aria-pressed')!=='true';
+  press(id,i);
+  fn(i);
+  if(changed&&content){
+   panelMotion.play($(content),'update');
+   if(content==='chart')panelMotion.play($('dot'),'accent');
+  }
+ });
 }
 const pages={home:'概览',...(desktop?{sessions:'会话'}:{}),apps:'应用',projects:'项目',events:'记录',rules:'保护'};
 const metrics=[
  ['CPU百分比','CPU','%','cpu','blue',85,'处理器总占用'],
- ['显卡3D百分比','显卡 3D','%','gpu','purple',90,'显卡 3D 引擎占用'],
+ ['显卡百分比','显卡','%','gpu','purple',90,'3D 和计算引擎中的最高占用'],
  ['可用内存GB','可用内存','GB','ram','aqua',3,'可供程序使用的物理内存，越多越好'],
  ['系统提交百分比','内存提交','%','commit','gold',85,'系统已承诺分配的内存占提交上限的比例']
 ];
@@ -403,6 +539,48 @@ const clock=s=>String(s||'').slice(11,19);
 const duration=n=>n>=3600?Math.floor(n/3600)+' 小时 '+Math.floor(n/60)%60+' 分':n>=60?Math.floor(n/60)+' 分 '+n%60+' 秒':(n||0)+' 秒';
 let page='home',selected=1,minutes=5,sortBy=0,filterBy=0;
 let current={},historyRows=[],failure='',bad=null,handle=null,timer,token=0;
+let minimized=false,docked=false,paused=document.hidden;
+// 动效只提供反馈。先提交真实状态，不等动画结束，不缓存旧页面或截取画面。
+const panelMotion=(()=>{
+ const quiet=matchMedia('(prefers-reduced-motion: reduce), (forced-colors: active)');
+ const running=new Map();
+ const effects={
+  update:[150,{opacity:[.62,1]}],
+  enter:[175,{opacity:[.35,1],translate:['0 4px','0 0']}],
+  popup:[160,{opacity:[.25,1],scale:[.975,1]}],
+  accent:[215,{scale:[.88,1.045,1]}],
+  completed:[600,{backgroundColor:['color-mix(in srgb,var(--good) 15%,transparent)','transparent']}],
+  theme:[220,{rotate:['-48deg','0deg'],scale:[.76,1]}],
+  refresh:[300,{rotate:['0deg','360deg']}]
+ };
+ function stop(scope){
+  for(const [el,animation] of running){
+   if(scope&&!scope.contains(el))continue;
+   animation.cancel();
+   running.delete(el);
+  }
+ }
+ function sync(){
+  const still=snapshot||paused||quiet.matches||studioFpsLimit()<=4;
+  root.toggleAttribute('data-still',still);
+  if(still)stop();
+ }
+ function play(el,name){
+  if(!el||el.hidden||root.hasAttribute('data-still'))return;
+  const previous=running.get(el);
+  if(previous&&name==='refresh')return;
+  previous?.cancel();
+  const [duration,keyframes]=effects[name];
+  const animation=el.animate(keyframes,{duration,easing:'cubic-bezier(.22,.8,.28,1)',id:'panel-'+name});
+  running.set(el,animation);
+  animation.onfinish=animation.oncancel=()=>{
+   if(running.get(el)===animation)running.delete(el);
+  };
+ }
+ quiet.addEventListener('change',sync);
+ sync();
+ return {play,stop,sync};
+})();
 const prefers=matchMedia('(prefers-color-scheme:dark)');
 function theme(dark){
  if(snapshot)return;
@@ -413,7 +591,10 @@ function theme(dark){
 document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
 theme(prefers.matches);
 prefers.onchange=e=>theme(e.matches);
-$('theme').onclick=()=>theme(root.dataset.appearance!=='dark');
+$('theme').onclick=()=>{
+ theme(root.dataset.appearance!=='dark');
+ panelMotion.play($('theme').firstElementChild,'theme');
+};
 const wideBar=matchMedia('(min-width:1020px)');
 function arrangeBar(){
  if(root.dataset.frame!=='custom')return;
@@ -434,9 +615,9 @@ function windowState(flags){
   }else $('tools').append($('windowDock'),pin);
  }
  pin.setAttribute('aria-pressed',String(pinned));
- pin.title=pinned?'取消置顶':'窗口置顶';
- max.title=maximized?'向下还原':'最大化';
- max.setAttribute('aria-label',max.title);
+ pin.dataset.hint=pinned?'取消置顶':'窗口置顶';
+ max.dataset.hint=maximized?'向下还原':'最大化';
+ max.setAttribute('aria-label',max.dataset.hint);
  markup('windowMax',icon(maximized?'restore':'maximize'));
  $('resizeTop').hidden=maximized;
 }
@@ -452,21 +633,31 @@ if(desktop){
  };
 }
 const schedules=['日常','渲染','无人值守'];
-const tips=['优先保持前台操作流畅。','优先给渲染让出资源，较早调低其他后台任务的优先级。','允许持续满载，仅在内存接近极限时降载。'];
+const tips=['优先保持前台操作流畅。','优先给渲染让出资源，较早调低其他后台任务的优先级。','持续高负载或内存紧张时自动降载。'];
 let waiting=null,writing=false,requestedMode=null,feedback='';
 const choice=()=>requestedMode||waiting?.mode||current.调度模式||'日常';
 const additions=()=>waiting?.extra||current.自定义白名单||[];
+const allowBlender=()=>waiting?.blender??current.后台渲染限核??true;
 function scheduleControls(){
  const ix=schedules.indexOf(choice());
  const managed=desktop&&Boolean(current.调度模式)&&!bad;
  press('modeSwitch',ix);
  Array.from($('modeSwitch').children).forEach((button,i)=>{
   button.disabled=!managed;
-  if(!button.title)button.title=tips[i]+(desktop?'':' 请在桌面面板修改设置。');
+  if(!button.dataset.hint){
+   button.dataset.hintHeading=schedules[i];
+   button.dataset.hint=tips[i]+(desktop?'':' 请在桌面面板修改设置。');
+  }
  });
- label('modeHint',writing?'保存中':waiting?'等待生效':'');
+ const status=writing?'保存中':waiting?'等待生效':'';
+ if($('modeHint').textContent!==status){
+  label('modeHint',status);
+  panelMotion.play(status?$('modeHint'):$('time'),'update');
+ }
  if(page!=='rules')return;
- label('scheduleNote',tips[ix]+' 白名单进程继续统计和预警，不调低优先级、不限核。');
+ label('scheduleNote',tips[ix]+' 常规降载跳过所有白名单进程。');
+ $('blenderLimit').checked=allowBlender();
+ $('blenderLimit').disabled=!managed||writing||!!waiting;
  label('safeCount',bad?'待核实':(current.白名单保护进程数||0)+' 个进程受保护');
  const active=(current.应用排行||[]).filter(p=>p.受保护);
  markup('protectedNow',active.map(p=>tag(p.名称+' × '+p.受保护)).join(''));
@@ -480,7 +671,8 @@ function scheduleControls(){
   '<button data-index="'+i+'" aria-label="移除第 '+(i+1)+' 个自定义进程" '+(!managed||writing||waiting?'disabled':'')+'>'+icon('close')+'</button>':'')+'</span>').join(''));
  label('scheduleMessage',feedback||(!desktop?'浏览器和快照只读，请在桌面面板修改。':''));
 }
-async function saveSchedule(name,extra,modeOnly=false){
+$('blenderLimit').onchange=e=>saveSchedule(choice(),additions(),false,e.target.checked);
+async function saveSchedule(name,extra,modeOnly=false,blender=allowBlender()){
  if(!desktop||bad||!current.调度模式)return;
  // 模式可以连续改选。串行写入，保留最新选择，白名单始终沿用已保存的版本。
  if(modeOnly)requestedMode=name;
@@ -489,7 +681,7 @@ async function saveSchedule(name,extra,modeOnly=false){
  writing=true;feedback='';scheduleControls();
  try{
   for(;;){
-   const result=await window.pywebview.api.save_schedule(name,extra);
+   const result=await window.pywebview.api.save_schedule(name,extra,blender);
    if(!result.saved)throw new Error(result.error||'未能保存');
    waiting=result.saved;
    if(!modeOnly)$('exe').value='';
@@ -511,7 +703,10 @@ $('newEntry').onsubmit=e=>{
  const builtin=Object.values(current.内置白名单||{}).flat();
  if(!name||builtin.includes(name)||additions().includes(name)){
   feedback=name?'该进程已受保护。':'请填写完整进程名。';
-  scheduleControls();return;
+  scheduleControls();
+  $('exe').focus();
+  panelMotion.play($('scheduleMessage'),'enter');
+  return;
  }
  saveSchedule(choice(),[...additions(),name]);
 };
@@ -521,11 +716,15 @@ $('customItems').onclick=e=>{
 };
 
 function navigate(id){
+ hints.hide();
+ if(id!=='sessions'&&immersive)setImmersive(false);
  const scroll=pageScroll.scrollTop!==0;
  if(page===id&&$('go-'+id).getAttribute('aria-current')==='page'){
   if(scroll)pageScroll.scrollTop=0;
   return;
  }
+ const changed=page!==id;
+ if(changed)panelMotion.stop();
  page=id;
  for(const key in pages){
   $(key).hidden=key!==id;
@@ -536,6 +735,10 @@ function navigate(id){
  if(desktop)showSessions();
  render();
  if(scroll)pageScroll.scrollTop=0;
+ if(changed){
+  panelMotion.play($(id),'update');
+  panelMotion.play($('title'),'enter');
+ }
 }
 for(const id in pages){
  const button=document.createElement('button');
@@ -546,18 +749,86 @@ for(const id in pages){
 }
 // 只从桌面桥读取内存快照，最小化及离开会话页时不运行界面计时器。
 let sessions=null,shownRevision=-1,sessionTimer;
+let sessionMode=0,studio,immersive=false;
+function studioHeader(){
+ if(!sessions)return;
+ const {active,recent,ready}=sessions;
+ const agents=active.reduce((sum,row)=>sum+(row.agents?.length||1),0);
+ label('sessionCount',!ready?'—':immersive?active.length+' 个会话 · '+agents+' 位 Agent':String(active.length));
+ $('studioAlerts').hidden=!immersive||!recent.length;
+ label('studioAlerts',recent.length+' 条完成');
+}
+function setImmersive(on){
+ hints.hide();
+ immersive=on;
+ root.classList.toggle('studio-focus',on);
+ const button=$('studioFocus');
+ button.setAttribute('aria-pressed',String(on));
+ button.firstElementChild.innerHTML=icon(on?'shrink':'expand');
+ put(button.lastElementChild,on?'退出沉浸':'沉浸');
+ label('sessionHeading',on?'工作室':'进行中的 T3 会话');
+ studioHeader();
+ pageScroll.scrollTop=0;
+ studio?.layout();
+ panelMotion.play($('sessionCurrent'),'update');
+}
+const foldedProjects=new Set();
 const sessionIcons={'执行中':'pulse','执行命令':'terminal','修改文件':'edit','搜索资料':'search',
  '查找文件':'search','生成回复':'sessions','整理上下文':'commit','调用工具':'apps'};
 if(desktop){
  const badge=document.createElement('span');
- badge.id='sessionBadge';badge.hidden=true;$('go-sessions').append(badge);
+ badge.id='sessionBadge';badge.hidden=true;$('go-sessions').querySelector('.slot').append(badge);
  $('sessionSound').onclick=()=>sessionRequest('session_sound',!sessions?.sound);
+ $('sessionClear').onclick=()=>dismissAlerts($('sessionClear'),sessions.recent.map(row=>row.run));
+ $('studioFocus').onclick=()=>setImmersive(!immersive);
+ $('studioAlerts').onclick=()=>$('sessionAlerts').querySelector('button')?.focus();
+ document.addEventListener('keydown',event=>{
+  if(immersive&&event.key==='Escape'&&!event.defaultPrevented&&!event.repeat){
+   event.preventDefault();
+   if(!$('studioDetail').hidden)$('studioClose').click();
+   else{setImmersive(false);$('studioFocus').focus({preventScroll:true})}
+  }
+ });
+ group('sessionView',0,i=>{
+  if(i===sessionMode)return;
+  if(immersive)setImmersive(false);
+  $('studioFocus').hidden=i!==2;
+  const list=$('sessionList');
+  panelMotion.stop(sessionMode===2?$('sessionStudio'):list);
+  if(sessionMode===0)for(const section of list.children)if(!section.open)foldedProjects.add(section.projectKey);
+  sessionMode=i;
+  list.replaceChildren();
+  list.hidden=i===2;
+  $('sessionStudio').hidden=i!==2;
+  label('sessionHint',i===2?'点击工位查看详情，可从详情返回 T3。':'点击会话返回 T3。');
+  shownRevision=-1;
+  showSessions();
+  panelMotion.play(i===2?$('sessionStudio'):list,'update');
+ });
 }
 function tickSessions(){
  const now=Date.now();
- for(const time of $('sessionList').querySelectorAll('time')){
+ hints.tick(now);
+ for(const time of $(sessionMode===2?'sessionStudio':'sessionList').querySelectorAll('time')){
   const seconds=Math.floor((now-Date.parse(time.dateTime))/1000);
-  put(time,num(seconds)?duration(Math.max(0,seconds)):'—');
+  const elapsed=Math.max(0,seconds);
+  const short=time.closest('#studioFloor[data-labels=short]');
+  put(time,!num(seconds)?'—':short&&elapsed<3600?
+   [Math.floor(elapsed/60),elapsed%60].map(n=>String(n).padStart(2,'0')).join(':'):time.classList.contains('desk-clock')?
+   [Math.floor(elapsed/3600),Math.floor(elapsed/60)%60,elapsed%60].map(n=>String(n).padStart(2,'0')).join(':'):duration(elapsed));
+ }
+}
+async function dismissAlerts(button,runs){
+ const keyboard=button.matches(':focus-visible');
+ const row=button.closest('.session-row');
+ const neighbour=row?.nextElementSibling||row?.previousElementSibling;
+ await sessionRequest('dismiss_session',runs);
+ if(page!=='sessions'||paused||!sessions||sessions.recent.some(r=>runs.includes(r.run)))return;
+ const next=neighbour?.isConnected?neighbour:$('sessionAlerts').firstElementChild;
+ panelMotion.play(next||$('sessionCurrent').querySelector('.session-head'),'update');
+ if(keyboard&&(document.activeElement===document.body||document.activeElement===button)){
+  const target=next?.querySelector('.session-dismiss')||(immersive?$('studioFocus'):$('sessionView').children[sessionMode]);
+  target.focus();
  }
 }
 function sessionRow(run,done){
@@ -570,10 +841,10 @@ function sessionRow(run,done){
  line.append(link);
  if(done){
   const close=document.createElement('button');
-  close.className='session-dismiss';close.title='移除这条提醒';
+  close.className='session-dismiss';close.dataset.hint='移除这条提醒';
   close.setAttribute('aria-label','移除完成提醒');
   close.innerHTML=icon('close');
-  close.onclick=()=>sessionRequest('dismiss_session',run);
+  close.onclick=()=>dismissAlerts(close,[run]);
   line.append(close);
  }
  return line;
@@ -585,10 +856,9 @@ function updateSession(line,row,done){
  if(!previous||previous.title!==row.title||previous.project!==row.project||previous.step!==row.step||
     stamp!==(done?previous.ended:previous.started)){
   const title=row.title||'未命名会话',date=new Date(stamp);
-  const local=date.getFullYear()+'/'+(date.getMonth()+1)+'/'+date.getDate()+' '+date.toTimeString().slice(0,8);
-  link.title=[title,row.project,row.step,(done?'完成于 ':'开始于 ')+local,'点击打开原会话'].filter(Boolean).join('\n');
   put(link.querySelector('strong'),title);
-  put(link.querySelector('small'),[row.project,row.step].filter(Boolean).join(' · '));
+  const subtitle=done||sessionMode===1?[row.project,row.step].filter(Boolean).join(' · '):row.step||'';
+  put(link.querySelector('small'),subtitle);
   const time=link.querySelector('time');
   time.dateTime=stamp;
   if(done)put(time,date.toTimeString().slice(0,5));
@@ -604,34 +874,79 @@ function updateSession(line,row,done){
  }else glyph.innerHTML=icon(done?'complete':wait?'sessions':sessionIcons[activity]||'clock');
  put(link.querySelector('.session-detail span'),activity);
 }
-// 按轮次复用按钮，避免按下鼠标后、松开之前的会话刷新打断点击。
-function syncRows(list,rows,done){
- const existing=new Map([...list.children].map(line=>[line.session.run,line]));
- const lines=rows.map(row=>{
-  const line=existing.get(row.run)||sessionRow(row.run,done);
-  existing.delete(row.run);
-  updateSession(line,row,done);
-  return line;
- });
- for(const removed of existing.values())removed.remove();
+// 复用项目和会话节点，保留折叠状态，避免刷新打断点击。
+function syncChildren(list,lines){
+ const keep=new Set(lines);
+ for(const child of [...list.children])if(!keep.has(child))child.remove();
  lines.forEach((line,i)=>{
   if(line!==list.children[i])list.insertBefore(line,list.children[i]||null);
  });
 }
+function syncRows(list,rows,done){
+ const existing=new Map([...list.children].map(line=>[line.session.run,line]));
+ syncChildren(list,rows.map(row=>{
+  const line=existing.get(row.run)||sessionRow(row.run,done);
+  updateSession(line,row,done);
+  return line;
+ }));
+}
+function projectSection(key){
+ const section=document.createElement('details');
+ section.className='session-project';
+ section.projectKey=key;
+ section.open=!foldedProjects.has(key);
+ section.innerHTML='<summary>'+icon('projects')+'<b></b><span class="project-count"></span><span class="project-wait"></span>'+icon('right')+'</summary><div></div>';
+ return section;
+}
+function syncActive(rows){
+ const list=$('sessionList');
+ if(sessionMode===1)return syncRows(list,rows,false);
+ const groups=new Map();
+ for(const row of rows){
+  const key=row.project_id??row.project?.trim()??'';
+  if(!groups.has(key))groups.set(key,[]);
+  groups.get(key).push(row);
+ }
+ const existing=new Map([...list.children].map(section=>[section.projectKey,section]));
+ const sections=[];
+ for(const [key,items] of groups){
+  const section=existing.get(key)||projectSection(key);
+  const name=items[0].project?.trim()||'未归类';
+  const waiting=items.filter(row=>row.activity?.startsWith('等你')).length;
+  const header=section.firstElementChild;
+  header.dataset.hint=name;
+  put(header.querySelector('b'),name);
+  put(header.querySelector('.project-count'),String(items.length));
+  put(header.querySelector('.project-wait'),waiting?waiting+' 项待处理':'');
+  syncRows(section.lastElementChild,items,false);
+  sections.push(section);
+ }
+ syncChildren(list,sections);
+ // 切换视图时暂存折叠状态。项目清空后再次出现时，默认展开新会话。
+ foldedProjects.clear();
+}
+function studioFpsLimit(){
+ // 多个条件同时命中时，优先执行较低的上限。
+ if(current.风险等级==='极危')return 2;
+ if(current.风险等级==='危险')return 3;
+ if(current.状态==='高负载保护')return 4;
+ return current.调度模式==='渲染'?6:Infinity;
+}
 function showSessions(){
  clearInterval(sessionTimer);
+ if(paused||page!=='sessions'||sessionMode!==2)studio?.suspend();
  if(paused||!sessions)return;
  const {active,recent,sound,error,ready,revision}=sessions;
  const badge=$('sessionBadge');
  badge.hidden=!(recent.length||active.length);
  badge.classList.toggle('done',!!recent.length);
  put(badge,String(recent.length||active.length));
- $('go-sessions').title='正在跟踪 '+active.length+' · 完成提醒 '+recent.length;
+ $('go-sessions').dataset.hint='正在跟踪 '+active.length+' · 完成提醒 '+recent.length;
  if(page!=='sessions')return;
  if(shownRevision!==revision){
   shownRevision=revision;
   label('sessionError',error);
-  label('sessionCount',ready?String(active.length):'—');
+  studioHeader();
   label('sessionDone',String(recent.length));
   $('sessionSound').setAttribute('aria-checked',String(sound));
   $('sessionRecent').hidden=!recent.length;
@@ -639,11 +954,16 @@ function showSessions(){
   if(ready)markup('sessionEmpty','当前没有执行中的会话<small>新任务开始后会自动显示</small>');
   const focus=document.activeElement?.dataset.run;
   syncRows($('sessionAlerts'),recent,true);
-  syncRows($('sessionList'),active,false);
+  if(sessionMode!==2)syncActive(active);
   if(focus&&document.activeElement?.dataset.run!==focus){
    [...$('sessions').querySelectorAll('.session-link')].find(el=>el.dataset.run===focus)?.focus({preventScroll:true});
   }
  }
+ if(sessionMode===2){
+  studio??=createSessionStudio(run=>sessionRequest('open_session',run));
+  studio.show(sessions,studioFpsLimit());
+ }
+ hints.refresh();
  if(active.length&&!error){tickSessions();sessionTimer=setInterval(tickSessions,1000)}
 }
 async function sessionRequest(method='read_sessions',arg){
@@ -654,11 +974,26 @@ async function sessionRequest(method='read_sessions',arg){
   let result=arg===undefined?await api.read_sessions():await api[method](arg);
   if(method==='open_session'){
    if(!result)label('sessionAction','无法打开会话，请检查本机 T3 是否可用。');
+   else await api.window_action('dismissPeek');
    result=await api.read_sessions();
   }
   if(!sessions||result.revision>=sessions.revision){
+   const previous=sessions;
    sessions=result;
    showSessions();
+   // 只强调新完成的轮次。重读、切换视图、清除提醒都不重播。
+   if(previous?.ready&&result.revision!==previous.revision&&!paused){
+    const fresh=new Set(result.recent.filter(row=>!previous.recent.some(old=>old.run===row.run)).map(row=>row.run));
+    if(fresh.size){
+     panelMotion.play($('sessionBadge'),'accent');
+     if(page==='sessions'){
+      for(const line of $('sessionAlerts').children){
+       if(fresh.has(line.session.run))panelMotion.play(line,'completed');
+      }
+      panelMotion.play(immersive?$('studioAlerts'):$('sessionDone'),'accent');
+     }
+    }
+   }
   }
  }catch{label('sessionAction','会话操作未完成，请点击刷新重试。')}
 }
@@ -668,7 +1003,7 @@ $('more').onclick=()=>{
  press('appSort',appSort);
  navigate('apps');
 };
-group('appSort',0,i=>{appSort=i;applications(false)});
+group('appSort',0,i=>{appSort=i;applications(false)},'appList');
 function gradient(id,color){
  return '<defs><linearGradient id="'+id+'" x2="0" y2="1"><stop stop-color="'+color+'" stop-opacity=".2"/><stop offset="1" stop-color="'+color+'" stop-opacity="0"/></linearGradient></defs>';
 }
@@ -676,18 +1011,22 @@ const cards=metrics.map(([,name,unit,glyph,tone,,desc],i)=>{
  const button=document.createElement('button');
  button.className='metric';
  button.style.setProperty('--tone','var(--'+tone+')');
- button.title=desc+'。点击查看趋势';
+ button.dataset.hintHeading=name;
+ button.dataset.hint=desc+'。点击查看趋势';
  button.innerHTML='<span class="mlabel">'+icon(glyph)+name+'</span><span class="mvalue"><b>—</b><em>'+unit+'</em></span>'+
  '<svg class="spark" aria-hidden="true" viewBox="0 0 160 26" preserveAspectRatio="none">'+gradient('s'+i,'var(--tone)')+
  '<path fill="url(#s'+i+')"/><path stroke="var(--tone)" stroke-width="1.7" stroke-linejoin="round" fill="none" vector-effect="non-scaling-stroke"/></svg>';
  $('metrics').append(button);
  return {text:button.querySelector('b'),paths:button.querySelectorAll('.spark path')};
 });
-group('metrics',selected,i=>{selected=i;draw();applications(true)});
+group('metrics',selected,i=>{
+ if(i!==selected)panelMotion.play($('miniList'),'update');
+ selected=i;draw();applications(true);
+},'chart');
 let periodChosen=false;
-group('periods',1,i=>{periodChosen=true;minutes=[1,5,15][i];draw()});
-group('sort',0,i=>{sortBy=i;projects()});
-group('filters',0,i=>{filterBy=i;log()});
+group('periods',1,i=>{periodChosen=true;minutes=[1,5,15][i];draw()},'chart');
+group('sort',0,i=>{sortBy=i;projects()},'jobs');
+group('filters',0,i=>{filterBy=i;log()},'log');
 
 function scale(i,rows){
  if(i!==2)return 100;
@@ -738,7 +1077,7 @@ function draw(width=lastWidth){
  if(page!=='home'||!width)return;
  lastWidth=width; hideTip();
  const [,name,unit,,tone,baseLimit]=metrics[selected];
- const limit=current.调度模式==='无人值守'?[null,null,2,92][selected]:current.调度模式==='渲染'?[70,80,3,85][selected]:baseLimit;
+ const limit=current.调度模式==='无人值守'?[90,95,3,85][selected]:current.调度模式==='渲染'?[70,80,3,85][selected]:baseLimit;
  const end=historyRows.at(-1)?.[0],span=minutes*60000,begin=end-span;
  const rows=historyRows.filter(r=>r[0]>=begin);
  const top=scale(selected,rows),left=40,right=width-22,base=128;
@@ -840,10 +1179,20 @@ function log(){
 }
 function rules(){
  const s=current;
+ label('restartRule',s.自动重启===false?'应急重启已停用。即使负载达到极危，LoadGuard 也不会发起重启。':s.激进重启?
+  '激进模式忽略运行中的任务、键鼠操作和 UU 状态。近 60 秒提交量 ≥ 97% 累计 20 秒，或近 5 分钟两次独立达到 98%，会启动 10 秒倒计时。累计触发后提交量低于 95% 即取消。提交量 ≥ 98%、提交量 ≥ 95% 且可用内存 ≤ 1 GB、桌面无响应且 CPU、显卡或提交量 ≥ 95% 这三类压力中，任一类持续 15 秒也会启动倒计时。采样中断取消，最终复核通过才请求重启。':
+  '常规模式要求极端内存压力、桌面无响应、降载和 UU 恢复无效持续至少 5 分钟，再观察 60 秒并复核。操作、作业、未核实窗口或采样中断都会拦截。');
  markup('guardList',!s.更新时间?empty('等待监控数据'):
-  row('shield',s.重启倒计时!=null?'bad':'blue','应急重启',s.重启保护||'等待核实',tag(bad?'待核实':s.自动重启?'仅极危时允许':'已停用'))+
+  row('shield',s.重启倒计时!=null?'bad':'blue','应急重启',s.重启保护||'等待核实',tag(bad?'待核实':s.激进重启?'激进 · 忽略任务':s.自动重启?'常规 · 保护任务':'已停用'))+
+  row('warn',s.显卡超时次数||s.显卡事件监测==='读取不完整'?'warm':'aqua','显卡超时监测',
+      s.显卡事件监测==='读取不完整'?'部分 Windows 日志暂不可用，正在重试。':
+      s.最近显卡超时?'最近一次 '+s.最近显卡超时+'，详情见「记录」。':'检查 Windows 显卡超时和显示驱动恢复记录。',
+      tag(!s.显卡事件监测?'待核实':s.显卡事件监测!=='监测中'?s.显卡事件监测:'近 24 小时 '+s.显卡超时次数+' 次'))+
+  row('desktop','aqua','本机告警','右键托盘图标可切换 Windows 通知，告警记录保留在本机。',tag(bad||s.本机告警==null?'待核实':s.本机告警?'已开启':'已关闭'))+
+  (s.激进重启?row('clock','gold','提交量累计','近 60 秒 ≥ 97% 共 '+(s.提交高压秒数??'—')+' 秒 · 近 5 分钟达到 98% 共 '+(s.提交峰值次数??'—')+' 次'):'')+
   row('desktop','aqua','UU 远程',s.远控服务||'状态未知',tag(s.远控恢复==='未触发'?'未触发恢复':s.远控恢复||'待核实'))+
-  row('cpu','purple','全机降载','已调低优先级的进程 · CPU '+(s.已调低CPU优先级进程数??'—')+' 个 · 显卡 '+(s.已调低GPU优先级进程数??'—')+' 个',tag(s.限制新增测试?(s.已限制渲染进程?'已限制 '+s.已限制渲染进程+' 个渲染进程':'新测试限核已启用'):'未限制新测试'))+
+  row('cpu','purple','全机降载','已调低优先级的进程 · CPU '+(s.已调低CPU优先级进程数??'—')+' 个 · 显卡 '+(s.已调低GPU优先级进程数??'—')+' 个',tag(s.限核进程数?'已限核 '+s.限核进程数+' 个进程':s.限制新增测试?'新测试限核已启用':'未限核'))+
+  row('cpu','aqua','大型压缩错峰','无人值守时，后启动的后台 7-Zip 任务降优先级并共用 1 个逻辑核。通过排队入口启动的新任务会等待。',tag(bad||s.大型压缩数==null?'待核实':'运行 '+s.大型压缩数+' 个 · 限速 '+s.压缩错峰数+' 个'))+
   row('clock','gold','持续时间', '极端内存压力 '+duration(s.应急压力秒数)+' · 无响应 '+duration(s.应急失灵秒数)+' · 远程恢复失败 '+duration(s.恢复失败秒数)));
 }
 
@@ -855,40 +1204,51 @@ function checkState(){
  if(s.状态==='正在采样')return '等待首次采样';
  const age=Date.now()-Date.parse(s.更新时间);
  if(!snapshot&&(age>30000||age< -10000))return '读数已过期';
- if(s.异常||!num(s.测试实例数)||!num(s.其他作业进程数)||!num(s.CPU百分比)||!num(s.可用内存GB)||!num(s.系统提交百分比)||!num(s.显卡3D百分比))return '采样不完整';
+ if(s.异常||!num(s.测试实例数)||!num(s.其他作业进程数)||!num(s.CPU百分比)||!num(s.可用内存GB)||!num(s.系统提交百分比)||!num(s.显卡百分比))return '采样不完整';
  return '';
 }
 function banner(){
  const s=current,level=s.风险等级,active=s.状态==='高负载保护',high=(s.当前超限项||[]).join('、');
+ markup('gpuDetail',[['3D',s.显卡3D百分比,'%'],['计算',s.显卡计算百分比,'%'],['显存',s.专用显存GB,' GB'],
+  ['GPU',s.显卡温度,'°C'],['热点',s.显卡热点,'°C'],['板卡',s.板卡功耗W,' W']]
+  .map(([key,v,u])=>'<small>'+key+' '+(num(v)?v+u:'—')+'</small>').join(''));
  let title='运行平稳', message='负载正常，可以继续工作。',tone='good';
  if(bad){
   title=bad;tone='warm';
   message=s.更新时间?(s.状态==='正在采样'?'正在初始化性能计数器。':s.异常|| (s.状态==='已停止'?'启动后台监控后可查看读数。':'请检查后台监控，以下为上次读数。')):mode==='file'?'选择状态文件，查看实时负载。':'等待读取本机状态。';
  }else if(s.重启倒计时!=null){
-  title='应急重启复核中';tone='bad';message=s.重启保护+'，出现新任务会取消。';
+  title=s.激进重启?'激进重启倒计时':'应急重启复核中';tone='bad';
+  message=s.重启保护+(s.激进重启?'。请保存工作，右键托盘可停用。':'，出现新任务会取消。');
  }else if(level==='极危'||level==='危险'){
   title=level==='极危'?'极危 · 内存即将耗尽':'内存紧张';tone='bad';message=s.重启保护||'请检查正在运行的任务。';
  }else if(s.状态==='正在重试恢复'){
   title='恢复优先级中';message='部分进程尚未恢复，正在重试。';tone='warm';
+ }else if(s.状态==='压缩错峰'){
+  title='大型压缩错峰';tone='warm';
+  message='检测到 '+s.大型压缩数+' 个大型压缩任务，'+(s.压缩错峰数?s.压缩错峰数+' 个后台任务共用 1 个逻辑核。':'当前没有可限核的后台任务。');
  }else if(active){
   const adjusted=s.已调低CPU优先级进程数+s.已调低GPU优先级进程数;
   title=adjusted?'正在降载':s.白名单保护进程数?'渲染保护中':'高负载保护中';tone='warm';
   message=s.恢复观察秒数?'负载已回落，稳定 '+Math.max(0,60-s.恢复观察秒数)+' 秒后恢复优先级。':
     (high?high+' 超限，':'')+(s.已限制渲染进程?'已限制新测试的 CPU 用量。':adjusted?'已调低后台任务优先级。':'等待负载稳定回落。');
  }else if(high){
-  const observe=s.调度模式==='无人值守'&&s.可用内存GB>2&&s.系统提交百分比<92;
+  const observe=s.调度模式==='无人值守'&&s.可用内存GB>3&&s.系统提交百分比<85&&s.CPU百分比<90&&s.显卡百分比<95;
   title=observe?'高负载运行中':'负载上升';
-  message=observe?'内存仍有余量，保持运行。':high+' 超限，持续 15 秒后启动保护。';tone='warm';
+  message=observe?'尚未达到常规降载线。':high+' 超限，持续 15 秒后启动保护。';tone='warm';
  }
- if(!bad&&s.白名单保护进程数&&tone!=='bad'&&!s.恢复观察秒数){
+ if(!bad&&s.白名单保护进程数&&tone!=='bad'&&!s.恢复观察秒数&&!high&&!active&&s.状态!=='压缩错峰'){
   message=s.白名单保护进程数+' 个白名单进程受保护，'+(s.调度应用数?'其他后台任务已降载。':'保持原有调度。');
  }
  if(!bad&&s.远控服务!=='服务运行中'&&tone==='good'){
   title='远程状态待检查';message='电脑负载正常，请查看保护页的 UU 状态。';tone='warm';
  }
- if(!bad&&s.自动降载===false&&level!=='危险'&&level!=='极危'&&s.重启倒计时==null){
+ if(!bad&&s.加急原因&&s.重启倒计时==null){
+  title=s.恢复观察秒数?'加急降载 · 恢复观察':'加急降载 · '+s.加急原因;tone='bad';
+  message='限核 '+s.限核进程数+' 个进程（Blender '+s.Blender限核数+' 个），调低 CPU '+s.已调低CPU优先级进程数+' 个、GPU '+s.已调低GPU优先级进程数+' 个进程的优先级。';
+ }
+ if(!bad&&s.自动降载===false&&s.重启倒计时==null){
   message='自动降载已暂停，可在托盘菜单中恢复。';
- }else if(!bad&&active&&s.前台已核实===false&&level==='预警'){
+ }else if(!bad&&active&&s.前台已核实===false&&level==='预警'&&s.重启倒计时==null){
   message='暂时无法核实前台窗口，已暂停调整。';
  }
  if(snapshot&&s.更新时间)message+='　'+s.更新时间.slice(5,10)+' '+clock(s.更新时间)+' 快照';
@@ -896,12 +1256,14 @@ function banner(){
  markup('medal',icon(tone==='bad'||bad?'warn':tone==='good'?'shield':'pulse'));
  label('health',title);label('action',message);
  label('remote',bad?'UU 状态待核实':s.远控服务==='服务运行中'?'UU 服务运行中':'UU · '+(s.远控服务||'待核实'));
- label('gate',bad?'保护状态待核实':s.重启倒计时!=null?'正在复核重启条件':s.重启冷却?'重启冷却中':
-  (s.测试实例数||s.其他作业进程数)?'有任务，禁止重启':s.自动重启?'未安排重启':'应急重启已停用');
+ label('gate',bad?'保护状态待核实':!s.自动重启?'应急重启已停用':s.重启倒计时!=null?'正在复核重启条件':s.重启冷却?'重启冷却中':
+  s.激进重启?'激进重启 · 忽略任务':(s.测试实例数||s.其他作业进程数)?'有任务，禁止重启':'未安排重启');
 }
 function render(){
  bad=checkState();
- if(waiting&&(current.调度设置异常||current.调度模式===waiting.mode&&JSON.stringify(current.自定义白名单)===JSON.stringify(waiting.extra))){
+ panelMotion.sync();
+ studio?.setFpsLimit(studioFpsLimit());
+ if(waiting&&(current.调度设置异常||current.调度模式===waiting.mode&&JSON.stringify(current.自定义白名单)===JSON.stringify(waiting.extra)&&current.后台渲染限核===waiting.blender)){
   waiting=null;
   if(current.调度设置异常)feedback='后台未能读取设置，请重新保存。';
  }
@@ -913,7 +1275,11 @@ function render(){
  if(page==='home'){banner();sparks();draw();applications(true)}
  else if(page==='apps')applications(false);
  else if(page==='projects'){projects()}
- else if(page==='events')log();
+ else if(page==='events'){
+  label('recorderState',current.采样记录异常?'采样日志写入失败，请检查磁盘余量和写入权限。':
+    current.采样记录异常===false?'每 5 秒记录一次资源与降载情况，保存在 runtime/故障前采样.jsonl。':'');
+  log();
+ }
  else if(page==='rules')rules();
 }
 function apply(s){
@@ -944,18 +1310,21 @@ function apply(s){
   const target=rows.at(-1)[0]-rows[0][0]<60000?1:5;
   if(target!==minutes){minutes=target;press('periods',minutes===1?0:1)}
  }
+ s.显卡百分比??=s.显卡3D百分比;
  historyRows=rows;current=s;failure='';render();
 }
-let minimized=false,docked=false,paused=document.hidden;
 function syncVisibility(){
  const hidden=minimized||docked||document.hidden;
  if(hidden===paused)return;
  paused=hidden;
+ panelMotion.sync();
  if(paused){
   clearTimeout(timer);
   clearInterval(sessionTimer);
+  studio?.suspend();
   token++; // 忽略最小化前尚未返回的读取，避免覆盖恢复后的读数。
   hideTip();
+  hints.hide();
  }else if(desktop||handle){
   if(bad!==checkState())render();
   start();
@@ -992,10 +1361,7 @@ navigate('home');
 if(snapshot)apply(initial);
 else{
  $('refresh').onclick=()=>{
-  const glyph=$('refresh').firstElementChild;
-  if(!matchMedia('(prefers-reduced-motion:reduce)').matches&&!glyph.getAnimations().length){
-   glyph.animate([{transform:'rotate(0)'},{transform:'rotate(360deg)'}],{duration:260,easing:'ease-out'});
-  }
+  panelMotion.play($('refresh').firstElementChild,'refresh');
   start();
  };
  document.addEventListener('visibilitychange',syncVisibility);
@@ -1005,16 +1371,13 @@ else{
     const button=$('windowDock'),left=data.endsWith('left');
     button.hidden=false;
     button.dataset.edge=left?'left':'right';
-    button.title='收至'+(left?'左':'右')+'侧 · 悬停预览，单击展开，双击回原位';
+    button.dataset.hint='收至'+(left?'左':'右')+'侧 · 悬停或单击预览，移开收起，双击回原位';
     return;
    }
    if(data==='loadguard:dock'||data==='loadguard:undock'){
     docked=data==='loadguard:dock';
     syncVisibility();
     return;
-   }
-   if(typeof data==='string'&&/^loadguard:material:(glass|local|solid)$/.test(data)){
-    root.dataset.material=data.split(':')[2];return
    }
    if(typeof data==='string'&&/^loadguard:frame:[01]{3}$/.test(data)){windowState(data.slice(-3));return}
    if(data==='loadguard:sessions'){if(!paused)sessionRequest();return}

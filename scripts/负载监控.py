@@ -3,6 +3,7 @@
 import argparse
 import base64
 from collections import defaultdict, deque
+from contextlib import contextmanager
 import ctypes as ct
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -42,10 +43,24 @@ apps = util.module_from_spec(_apps_spec)
 sys.modules[_apps_spec.name] = apps
 _apps_spec.loader.exec_module(apps)
 
+_gpu_spec = util.spec_from_file_location("显卡读数", Path(__file__).with_name("显卡读数.py"))
+telemetry = util.module_from_spec(_gpu_spec)
+_gpu_spec.loader.exec_module(telemetry)
+
+_event_spec = util.spec_from_file_location("显卡事件", Path(__file__).with_name("显卡事件.py"))
+gpu_events = util.module_from_spec(_event_spec)
+_event_spec.loader.exec_module(gpu_events)
+
+_scan_spec = util.spec_from_file_location("进程快照", Path(__file__).with_name("进程快照.py"))
+process_scan = util.module_from_spec(_scan_spec)
+_scan_spec.loader.exec_module(process_scan)
+
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "runtime"
 PREFERENCES = ROOT / ".local" / "scheduling.json"
+PANEL_PREFERENCES = ROOT / ".local" / "panel.json"
+WEBVIEW_ARGUMENTS = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
 STATUS = DATA / "负载监控状态.json"
 LOG = DATA / "负载监控记录.txt"
 PANEL = ROOT / "ui" / "dashboard.html"
@@ -63,10 +78,26 @@ STOP = r"Local\PlaywrightLoadMonitor.v1.Stop"
 PANEL_EXIT = r"Local\LoadGuard.PanelExit.v1"
 SESSION = win32ts.ProcessIdToSessionId(os.getpid())
 INTERVAL = 5
-# 静默记录。登录自启、手动启动均不弹窗、不读取机器人凭据、不外发。
+# 企业微信默认关闭。本机托盘告警使用独立的账户设置，不能开启外发。
 REMINDERS_ENABLED = False
 CPU_LOW = proc.BELOW_NORMAL_PRIORITY_CLASS
 GPU_LOW = 1
+
+
+def gpu_usage(engines):
+    """同一物理引擎按 PID 累加，跨引擎取峰值，避免把并行队列重复计入。"""
+    totals = defaultdict(float)
+    per_pid = defaultdict(float)
+    for name, value in engines.items():
+        match = re.fullmatch(r"pid_(\d+)_luid_(.+)_engtype_(?:High Priority )?(3D|Compute)(?:[ _]\d+)?",
+                             name, re.I)
+        if match:
+            pid, engine, kind = match.groups()
+            totals[kind.lower(), engine] += max(0, value)
+            per_pid[int(pid)] = max(per_pid[int(pid)], min(100, value))
+    def peak(kind):
+        return max((min(100, v) for (k, _), v in totals.items() if k == kind), default=None)
+    return peak("3d"), peak("compute"), dict(per_pid) if totals else None
 
 
 class Counters:
@@ -76,30 +107,31 @@ class Counters:
         self.q = pdh.OpenQuery()
         self.cpu = pdh.AddEnglishCounter(self.q, r"\Processor(_Total)\% Processor Time")
         self.gpu = pdh.AddEnglishCounter(self.q, r"\GPU Engine(*)\Utilization Percentage")
+        try:
+            self.vram = pdh.AddEnglishCounter(self.q, r"\GPU Adapter Memory(*)\Dedicated Usage")
+        except pdh.error:
+            self.vram = None
         pdh.CollectQueryData(self.q)
 
     def read(self):
         pdh.CollectQueryData(self.q)
         cpu = pdh.GetFormattedCounterValue(self.cpu, pdh.PDH_FMT_DOUBLE)[1]
-        # 同一物理引擎的进程占用相加，不把不同显卡、复制或视频编码引擎相加。
-        totals = {}
-        by_engine = defaultdict(dict)
         try:
             engines = pdh.GetFormattedCounterArray(self.gpu, pdh.PDH_FMT_DOUBLE)
-            for name, load in engines.items():
-                if name.endswith("_engtype_3D"):
-                    engine = name.partition("_luid_")[2]
-                    totals[engine] = totals.get(engine, 0) + max(0, load)
-                    pid = re.match(r"pid_(\d+)_", name)
-                    if pid:
-                        by_engine[engine][int(pid[1])] = max(0, load)
+        except (pdh.error, pdh.counter_status_error):
+            engines = {}
+        graphics, compute, self.gpu_pids = gpu_usage(engines)
+        gpu = max((v for v in (graphics, compute) if v is not None), default=None)
+        vram = None
+        try:
+            if self.vram is not None:
+                usage = pdh.GetFormattedCounterArray(self.vram, pdh.PDH_FMT_LARGE)
+                vram = max((v / 2**30 for v in usage.values() if v >= 0), default=None)
         except (pdh.error, pdh.counter_status_error):
             pass
-        gpu = min(100, max(totals.values())) if totals else None
-        self.gpu_pids = by_engine[max(totals, key=totals.get)] if totals else None
         mem = win32api.GlobalMemoryStatusEx()
         commit = 100 * (1 - mem["AvailPageFile"] / mem["TotalPageFile"])
-        return Load(cpu, gpu, mem["AvailPhys"] / 2**30, commit)
+        return Load(cpu, gpu, mem["AvailPhys"] / 2**30, commit, graphics, compute, vram)
 
     def close(self):
         pdh.CloseQuery(self.q)
@@ -111,11 +143,32 @@ class Load:
     gpu: float | None
     free: float
     commit: float
+    graphics: float | None = None
+    compute: float | None = None
+    vram: float | None = None
+    hotspot: int | None = None
+
+    def restart_cause(self, stalled):
+        # 提交量可能先于物理内存耗尽。单纯计算满载不触发重启。
+        if self.commit >= 98 or (self.commit >= 95 and self.free <= 1):
+            return rescue.MEMORY_CAUSE
+        if stalled and (self.cpu >= 95 or (self.gpu or 0) >= 95 or self.commit >= 95):
+            return "桌面持续无响应且负载过高"
+        return ""
+
+    def surge(self):
+        if self.commit >= apps.COMMIT_SURGE or self.free <= 1.5:
+            return "内存压力过高"
+        if (self.hotspot or 0) >= 100:
+            return "显卡热点偏高"
+        if self.cpu >= 85 and (self.gpu or 0) >= 90:
+            return "CPU 和显卡同时高负载"
+        return ""
 
     def reasons(self):
         return [name for name, high in (
-            ("CPU", self.cpu >= 85), ("显卡 3D", (self.gpu or 0) >= 90),
-            ("可用内存", self.free <= 3), ("系统提交量", self.commit >= 85)
+            ("CPU", self.cpu >= 85), ("显卡", (self.gpu or 0) >= 90),
+            ("可用内存", self.free <= 3), ("系统提交量", self.commit >= apps.COMMIT_WARNING)
         ) if high]
 
     def cool(self):
@@ -124,7 +177,7 @@ class Load:
 
     def summary(self):
         gpu = "暂不可用" if self.gpu is None else f"{self.gpu:.0f}%"
-        return f"CPU {self.cpu:.0f}%  3D {gpu}  可用 {self.free:.1f} GB  提交 {self.commit:.0f}%"
+        return f"CPU {self.cpu:.0f}%  GPU {gpu}  可用 {self.free:.1f} GB  提交 {self.commit:.0f}%"
 
 
 class Policy:
@@ -142,9 +195,9 @@ class Policy:
             self.since = None
         self.last_sample = now
         if mode == "无人值守":
-            # 持续满载属于正常场景，只有内存压力才触发。恢复也不要求停止计算。
-            condition = ((load.free > 3 and load.commit < 85) if self.active
-                         else (load.free <= 2 or load.commit >= 92))
+            condition = ((load.free > 4 and load.commit < apps.COMMIT_WARNING and load.cpu < 80
+                          and load.gpu is not None and load.gpu < 85) if self.active
+                         else (load.free <= 3 or load.commit >= apps.COMMIT_WARNING or load.cpu >= 90 or (load.gpu or 0) >= 95))
         elif mode == "渲染":
             condition = ((load.cpu < 60 and load.gpu is not None and load.gpu < 65
                           and load.free > 5 and load.commit < 78) if self.active
@@ -159,6 +212,64 @@ class Policy:
             self.active = not self.active
             self.since = None
         return self.active
+
+
+class Surge:
+    """加急限核独立计时，不向救援模块授予任何操作权限。"""
+    reason = ""
+    since = last = None
+
+    def update(self, load, now, valid):
+        if not valid or (self.last is not None and not 0 < now - self.last <= 2.5 * INTERVAL):
+            self.reason, self.since = "", None
+        self.last = now
+        if not valid:
+            return ""
+        cause = load.surge()
+        if self.reason:
+            if cause:
+                self.reason, self.since = cause, None
+            elif self.since is None:
+                self.since = now
+            elif now - self.since >= 60:
+                self.reason, self.since = "", None
+        elif not cause:
+            self.since = None
+        else:
+            if self.since is None:
+                self.since = now
+            if now - self.since >= INTERVAL or load.commit >= 97 or load.free < 1:
+                self.reason, self.since = cause, None
+        return self.reason
+
+
+class Recorder:
+    """独立轮转，每次采样落盘，不记录命令行、项目、路径和窗口。"""
+    def __init__(self, path):
+        self.file = RotatingFileHandler(path, maxBytes=4*1024*1024, backupCount=2,
+                                       delay=True, encoding="utf-8")
+        self.failed = False
+
+    def append(self, record):
+        try:
+            line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+            if self.file.stream is None:
+                self.file.stream = self.file._open()
+            if self.file.stream.tell() + len(line.encode()) >= self.file.maxBytes:
+                self.file.doRollover()
+                self.file.stream = self.file._open()
+            stream = self.file.stream
+            stream.write(line)
+            stream.flush()
+            os.fsync(stream.fileno())
+            self.failed = False
+        except OSError as exc:
+            if not self.failed:
+                logging.warning("采样记录写入失败 %s", exc)
+            self.failed = True
+
+    def close(self):
+        self.file.close()
 
 
 @dataclass
@@ -195,11 +306,17 @@ def process_records(result):
             yield win32com.client.dynamic.DumbDispatch(record)
 
 
+PROCESS_NAMES = frozenset(n + ".exe" for n in (
+    "chrome", "chrome-headless-shell", "headless_shell", "node", "python", "pythonw", "dotnet",
+    "powershell", "pwsh", "cmd", "codex", "t3 code (beta)", "explorer", "gameviewer",
+    "gameviewerserver", "robocopy", *apps.EXTRA))
+# 只有作业识别、测试分组和面板核验需要参数，其余进程只取名称、父子关系和读数。
+COMMAND_NAMES = apps.BROWSERS | {n + ".exe" for n in apps.BATCH} | {
+    "node.exe", "python.exe", "pythonw.exe", "dotnet.exe"}
+
+
 def snapshot(wmi):
-    names = ("chrome", "chrome-headless-shell", "headless_shell", "node", "python",
-             "pythonw", "dotnet", "powershell", "pwsh", "cmd", "codex", "T3 Code (Beta)",
-             "explorer", "GameViewer", "GameViewerServer", "robocopy", *sorted(apps.EXTRA))
-    where = " OR ".join(f"Name='{n}.exe'" for n in names)
+    where = " OR ".join(f"Name='{name}'" for name in sorted(PROCESS_NAMES))
     sql = ("SELECT Name,ProcessId,ParentProcessId,CreationDate,CommandLine,KernelModeTime,"
            "UserModeTime,WorkingSetSize FROM Win32_Process "
            f"WHERE SessionId={SESSION} AND ({where})")
@@ -207,6 +324,14 @@ def snapshot(wmi):
                 int(p.KernelModeTime or 0) + int(p.UserModeTime or 0), int(p.WorkingSetSize or 0))
             for p in process_records(wmi.ExecQuery(sql, "WQL", 48)))
     return {p.pid: p for p in rows if p.born}
+
+
+def sample_processes(wmi):
+    """常规采样优先批量读取。任一候选未核实就丢弃整批，最终重启复核始终独立查询 WMI。"""
+    try:
+        return process_scan.read(SESSION, PROCESS_NAMES, COMMAND_NAMES, Row)
+    except (AttributeError, OSError, OverflowError, ValueError, win32api.error):
+        return snapshot(wmi)
 
 
 @lru_cache(maxsize=1)
@@ -406,11 +531,12 @@ class Notices:
         self.previous = None
         self.bad_since = None
         self.offline = False
+        self.last_surge = None
         # 从轮转记录恢复最近的真实告警，不把单次进程退出当作系统故障。
         for path in (Path(str(LOG) + ".1"), LOG):
             try:
                 for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-                    match = re.match(r"^(.{10} .{8}),\d+ (?:WARNING|INFO) \[(正常|预警|危险|极危|监测异常)\] (.+)", line)
+                    match = re.match(r"^(.{10} .{8}),\d+ (?:WARNING|INFO) \[(正常|预警|危险|极危|监测异常|加急降载)\] (.+)", line)
                     if match:
                         self.events.appendleft(list(match.groups()))
                     elif "持续高负载。已调低" in line and " WARNING " in line:
@@ -442,9 +568,16 @@ class Notices:
                 if not cpus and not gpus:
                     info = f"{causes}。{risk.get('调度模式', '日常')}模式持续监测，未调整进程优先级。"
                 if level in ("危险", "极危"):
-                    info = f"内存可用 {load.free:.1f} GB，提交量 {load.commit:.0f}%。" + risk["重启保护"]
+                    info = (f"内存可用 {load.free:.1f} GB，提交量 {load.commit:.0f}%。"
+                            f"降优先级 CPU {cpus} 个、GPU {gpus} 个，限核 {risk.get('限核进程数', 0)} 个。"
+                            + risk["重启保护"])
                 messages.append((level, info))
             self.previous = key
+        # 加急限核可能早于常规预警。首次介入时就记录，恢复观察期间不重复提醒。
+        surge = risk.get("加急原因")
+        if load and surge and surge != self.last_surge and level not in ("危险", "极危") and not failure:
+            messages.append(("加急降载", f"{surge}。{load.summary()}。已限核 {risk['限核进程数']} 个进程。"))
+        self.last_surge = surge
         alert = ""
         for tag, msg in messages:
             self.events.appendleft([stamp, tag, msg])
@@ -610,9 +743,9 @@ class Adjustment:
                 change_gpu(h, GPU_LOW)
                 self.gpu = level
 
-    def limit(self, restrict):
-        """只收窄未被其他工具约束的渲染进程，多个新实例共用末尾四分之一逻辑核。"""
-        if self.is_gpu or (not restrict and self.affinity is None):
+    def limit(self, restrict, *, surge=False, follower=False):
+        """错峰共用一核，加急共用两核。只撤销本程序最后一次施加的限制。"""
+        if (self.is_gpu and self.row.name in apps.BROWSERS) or (not restrict and self.affinity is None):
             return
         current, full = proc.GetProcessAffinityMask(self.handle)
         if self.affinity is not None:
@@ -620,14 +753,21 @@ class Adjustment:
             if current != applied:
                 self.affinity = None
                 self.external = True
-            elif not restrict:
+                return
+            if not restrict:
                 proc.SetProcessAffinityMask(self.handle, before)
                 self.affinity = None
-        elif restrict and not self.external and current == full and full.bit_count() >= 4:
-            cores = [1 << i for i in range(full.bit_length()) if full & (1 << i)]
-            reduced = sum(cores[-max(2, len(cores)//4):])
+                return
+        elif self.external or current != full or full.bit_count() < 4:
+            return
+        else:
+            before = current
+        cores = [1 << i for i in range(before.bit_length()) if before & (1 << i)]
+        count = 1 if follower else 2 if surge else max(2, len(cores)//4)
+        reduced = sum(cores[-count:])
+        if current != reduced:
             proc.SetProcessAffinityMask(self.handle, reduced)
-            self.affinity = (current, reduced)
+            self.affinity = (before, reduced)
 
     def restore(self):
         self.limit(False)
@@ -642,8 +782,11 @@ class Adjustment:
             self.gpu = None
 
 
-def reconcile(tracked, targets, limits=frozenset(), excluded=apps.BUILTIN):
-    wanted = {(row.pid, row.born): (row, gpu) for row, gpu in targets if row.name not in excluded}
+def reconcile(tracked, targets, limits=frozenset(), excluded=apps.BUILTIN, *, surge=False, blender=False,
+              followers=frozenset()):
+    wanted = {(row.pid, row.born): (row, gpu) for row, gpu in targets
+              if row.name not in excluded or (surge and blender and row.name == "blender.exe"
+                                               and apps.batch_kind(row) == "后台渲染")}
     for key, item in list(tracked.items()):
         try:
             if item.exited() or key not in wanted:
@@ -659,8 +802,10 @@ def reconcile(tracked, targets, limits=frozenset(), excluded=apps.BUILTIN):
                 tracked[key] = Adjustment(row, gpu)
             if gpu:
                 tracked[key].is_gpu = True
+            follower = key in followers and apps.batch_kind(row) == "压缩解压"
+            tracked[key].limit(follower or surge or (row.name in apps.BROWSERS and row.parent in limits),
+                               surge=surge, follower=follower)
             tracked[key].lower()
-            tracked[key].limit(row.name in apps.BROWSERS and row.parent in limits)
         except Exception as ex:
             # 采样和打开句柄之间，短时渲染进程可能已经退出。
             if getattr(ex, "winerror", None) != 87:
@@ -670,7 +815,7 @@ def reconcile(tracked, targets, limits=frozenset(), excluded=apps.BUILTIN):
 def launch_view(action):
     env = None
     if action == "dashboard":
-        hwnd = gui.FindWindow(None, PANEL_TITLE)
+        hwnd = find_panel()
         if hwnd:
             activate_panel(hwnd)
             return
@@ -735,8 +880,12 @@ def icon_state(level, error, optimize, adjusted):
 class Tray:
     """本地通知区域图标。退出由主循环完成，先恢复调度再释放句柄。"""
 
+    local_alerts = False
+
     def __init__(self, stop):
         self.stop = stop
+        self.local_alerts = rescue.setting("LocalAlerts", 0) == 1
+        self.alert_times = {}
         self.added = False
         self.icons = {}
         wc = gui.WNDCLASS()
@@ -770,8 +919,12 @@ class Tray:
             gui.AppendMenu(menu, con.MF_SEPARATOR, 0, "")
             optimize = rescue.setting("Optimize", 1) == 1
             gui.AppendMenu(menu, con.MF_STRING, 6, "暂停自动降载" if optimize else "恢复自动降载")
+            gui.AppendMenu(menu, con.MF_STRING, 8, "关闭本机告警" if self.local_alerts else "开启本机告警")
             allow = rescue.enabled()
             gui.AppendMenu(menu, con.MF_STRING, 5, "停用应急重启" if allow else "启用应急重启")
+            fast = allow and rescue.aggressive()
+            gui.AppendMenu(menu, con.MF_STRING if allow else con.MF_GRAYED, 7,
+                           "改回常规重启（保护任务）" if fast else "启用激进重启（忽略任务）")
             gui.AppendMenu(menu, con.MF_SEPARATOR, 0, "")
             gui.AppendMenu(menu, con.MF_STRING, 2, "退出 LoadGuard（恢复优先级）")
             try:
@@ -792,11 +945,26 @@ class Tray:
         elif choice == 3:
             launch_view("dashboard")
         elif choice == 5:
+            if not allow:
+                rescue.remember("Aggressive", 0)
             rescue.remember("Enabled", int(not allow))
             logging.info("应急重启开关 %s", not allow)
+        elif choice == 7 and allow and rescue.enabled():
+            if not fast and gui.MessageBox(
+                    self.hwnd, "持续极端压力下，即使有任务或键鼠操作也会倒计时并请求正常重启。"
+                    "应用可拦截，但未保存的工作仍可能丢失。是否启用？",
+                    "LoadGuard · 激进重启", con.MB_YESNO | con.MB_ICONWARNING | con.MB_DEFBUTTON2) != con.IDYES:
+                return
+            rescue.remember("Aggressive", int(not fast))
+            logging.info("激进重启开关 %s", not fast)
         elif choice == 6:
             rescue.remember("Optimize", int(not optimize))
             logging.info("全机降载开关 %s", not optimize)
+        elif choice == 8:
+            rescue.remember("LocalAlerts", int(not self.local_alerts))
+            self.local_alerts = not self.local_alerts
+            self.alert_times.clear()
+            logging.info("本机告警开关 %s", self.local_alerts)
         elif choice == 4 and REMINDERS_ENABLED:
             launch_view("wecom")
 
@@ -830,9 +998,14 @@ class Tray:
         # 资源被删除时也保留退出入口，共享系统句柄不归本进程释放。
         return gui.LoadIcon(0, con.IDI_APPLICATION)
 
-    def update(self, title, alert, state="loadguard"):
-        if not REMINDERS_ENABLED:
-            alert = ""
+    def update(self, title, alert, state="loadguard", *, countdown=False):
+        if alert and not countdown:
+            kind = alert.partition(" · ")[0]
+            now = time.monotonic()
+            if not self.local_alerts or now - self.alert_times.get(kind, -1e9) < 600:
+                alert = ""
+            else:
+                self.alert_times[kind] = now
         icon = self._icon(state)
         flags = gui.NIF_ICON | gui.NIF_TIP | gui.NIF_MESSAGE
         data = (self.hwnd, 1, flags, con.WM_APP + 1, icon, title[:120])
@@ -842,7 +1015,8 @@ class Tray:
                 self.added = True
             if alert:
                 data = (self.hwnd, 1, flags | gui.NIF_INFO, *data[3:], alert, 10000,
-                        "后台测试负载监控", gui.NIIF_WARNING | gui.NIIF_NOSOUND)
+                        "LoadGuard · 应急重启" if countdown else "LoadGuard · 负载告警",
+                        gui.NIIF_WARNING | gui.NIIF_NOSOUND)
             gui.Shell_NotifyIcon(gui.NIM_MODIFY, data)
         except gui.error:
             self.added = False
@@ -875,7 +1049,7 @@ def wait_for_stop(stop, deadline):
 
 def write_status(state, **data):
     record = {"更新时间": datetime.now().isoformat(timespec="seconds"), "版本": APP_VERSION, "监控进程": os.getpid(),
-              "主动提醒": REMINDERS_ENABLED,
+              "主动提醒": REMINDERS_ENABLED or bool(data.get("本机告警")),
               "状态": state, **data}
     tmp = STATUS.with_suffix(".tmp")
     try:
@@ -905,8 +1079,9 @@ def final_reading(wmi, counters, sources, expected=None):
     if protected_jobs(prefs):
         busy = max(1, busy)
     valid = expected is None or expected == prefs
+    stalled = responsiveness(rows) in rescue.HUNG
     return rescue.Reading(valid and load.gpu is not None and bool(rows), load.free < 1 and load.commit > 95,
-                          responsiveness(rows) in rescue.HUNG, busy, rescue.remote_state(rows), False), rows
+                          stalled, busy, rescue.remote_state(rows), False, load.restart_cause(stalled), load.commit), rows
 
 
 def monitor(stop, hosts):
@@ -920,10 +1095,15 @@ def monitor(stop, hosts):
     logging.info("开始监控，已指定的项目进程 %s", sorted(pid for pid, _ in sources))
     counters = None
     policy, alerts, tracked = Policy(), Policy(), {}
+    surge = Surge()
+    sensors = telemetry.Sensors()
+    display = gpu_events.Watcher()
+    recorder = Recorder(DATA / "故障前采样.jsonl")
     prefs = apps.Preferences()
     application_load = apps.Applications()
     risk, activity, notices, wx = Risk(), Activity(), Notices(), WeCom()
     aid = rescue.Rescue()
+    counting = False
     total_ram = win32api.GlobalMemoryStatusEx()["TotalPhys"] / 2**30
     previous, history = None, deque(maxlen=180)
     tray = None
@@ -938,13 +1118,19 @@ def monitor(stop, hosts):
             now = time.monotonic()
             due = now + INTERVAL
             stamp = datetime.now().isoformat(sep=" ", timespec="seconds")
+            new_timeouts = display.poll()
             try:
                 if counters is None:
                     counters = Counters()
                     continue
                 load = counters.read()
+                amd = sensors.latest()
+                load.hotspot = amd.get("hotspot")
             except Exception:
                 aid.gap()
+                counting = False
+                surge = Surge()
+                recorder.append(dict(时间=stamp, 异常="采样失败", 新增显卡超时=new_timeouts))
                 reconcile(tracked, [])
                 application_load = apps.Applications()
                 logging.exception("采样异常，将重建计数器")
@@ -953,9 +1139,10 @@ def monitor(stop, hosts):
                     counters = None
                 alert = notices.update({"风险等级": "预警", "建议人工复核": False},
                                        None, "采样失败", now, 0, 0, stamp)
-                write_status("正在重试采样", 异常="采样失败", 自动重启=False, 告警历史=list(notices.events))
+                write_status("正在重试采样", 异常="采样失败", 自动重启=False, **display.status(notices.events),
+                             本机告警=bool(tray and tray.local_alerts))
                 if tray:
-                    tray.update("LoadGuard · 采样失败，正在重试", alert, "danger")
+                    tray.update("LoadGuard · 采样失败，正在重试", display.notification(alert), "danger")
                 continue
             # 原有预警独立采样，模式只改变调度，不能修改授权或降低应急门槛。
             warning = alerts.update(load, now)
@@ -970,7 +1157,8 @@ def monitor(stop, hosts):
             except (OSError, ValueError):
                 error = "调度设置无效，已暂停降载"
                 aid.gap()
-            active = policy.update(load, now, prefs.mode)
+            regular = policy.update(load, now, prefs.mode)
+            boost = ""
             counts = {"项目": [], "测试实例数": None, "其他作业进程数": None, "测试活动": []}
             jobs = None
             response = "未核实"
@@ -979,7 +1167,7 @@ def monitor(stop, hosts):
             try:
                 if wmi is None:
                     wmi = win32com.client.GetObject(r"winmgmts:\\.\root\cimv2")
-                rows = snapshot(wmi)
+                rows = sample_processes(wmi)
                 if not rows:
                     raise RuntimeError("进程列表为空")
                 uu = rescue.remote_state(rows)
@@ -987,12 +1175,15 @@ def monitor(stop, hosts):
                 samples = apps.user_samples(SESSION)
                 application_load.observe(now, samples, counters.gpu_pids, apps.windows())
                 allowed = not error and optimize and load.gpu is not None and time.monotonic() - now <= 4
+                boost = surge.update(load, now, allowed and bool(application_load.focus))
                 targets = application_load.choose(rows, candidates(rows, sources, roots),
-                                                  tracked, load, active and allowed, prefs)
-                if active and allowed and aid.limited_after is not None:
+                                                  tracked, load, (regular or bool(boost)) and allowed,
+                                                  prefs, surge=bool(boost), stagger=allowed)
+                if regular and allowed and aid.limited_after is not None:
                     limits = {pid for pid, (_, eligible) in roots.items() if eligible and
                               rows[pid].timestamp().timestamp() >= aid.limited_after}
-                reconcile(tracked, targets, limits, prefs.protected)
+                reconcile(tracked, targets, limits, prefs.protected, surge=bool(boost), blender=prefs.blender,
+                          followers=application_load.followers)
                 counts = activity.update(rows, sources, counters.gpu_pids, tracked, now, stamp, roots)
                 counts.update(application_load.report(tracked))
                 direct = {pid for pid, item in samples.items() if item.name in prefs.protected}
@@ -1003,23 +1194,29 @@ def monitor(stop, hosts):
             except Exception:
                 logging.exception("应用扫描失败，恢复调度并重试")
                 reconcile(tracked, [])
+                surge, boost = Surge(), ""
                 application_load = apps.Applications()
                 error = "应用扫描失败"
                 wmi = None
             cpus = sum(item.cpu is not None for item in tracked.values())
             gpus = sum(item.gpu is not None for item in tracked.values())
+            staggered = sum(key in application_load.followers and item.affinity is not None
+                            and item.affinity[1].bit_count() == 1 for key, item in tracked.items())
+            active = regular or bool(boost)
             state = "高负载保护" if active else "监控中"
-            if not active and tracked:
+            if not active and application_load.followers:
+                state = "压缩错峰"
+            if not active and tracked and not application_load.followers:
                 state = "正在重试恢复"
             if load.gpu is None:
                 error = "显卡计数器不可用"
             assessment = risk.check(load, warning, now, cpus + gpus, response, jobs, error)
             sample = rescue.Reading(not error and time.monotonic()-now <= 4 and jobs is not None,
                                     load.free < 1 and load.commit > 95, response in rescue.HUNG,
-                                    jobs, uu, bool(cpus + gpus))
+                                    jobs, uu, bool(cpus + gpus), load.restart_cause(response in rescue.HUNG), load.commit)
             pressure = load.cpu >= 90 or (load.gpu or 0) >= 95 or load.free <= 2 or load.commit >= 92
             try:
-                assessment.update(aid.update(now, sample, active=warning and active and optimize, pressure=pressure, rows=rows,
+                assessment.update(aid.update(now, sample, active=warning and regular and optimize, pressure=pressure, rows=rows,
                                   check=lambda: final_reading(wmi, counters, sources, prefs),
                                   stop=lambda: event.WaitForSingleObject(stop, 0) != event.WAIT_TIMEOUT))
             except Exception:
@@ -1028,34 +1225,66 @@ def monitor(stop, hosts):
                 error = "救援检查失败"
                 assessment.update(自动重启=False, 重启保护="核查失败，已暂缓")
             del rows
+            pending = assessment.get("激进重启") and assessment.get("重启倒计时") is not None
+            if pending:
+                assessment["风险等级"] = "极危"
             assessment.update(调度模式=prefs.mode, 自定义白名单=prefs.extra, 内置白名单=apps.RENDERERS,
-                              自动降载=optimize, 调度设置异常=error.startswith("调度设置"))
-            assessment["已限制渲染进程"] = sum(item.affinity is not None for item in tracked.values())
-            assessment["恢复观察秒数"] = int(now - policy.since) if active and policy.since is not None else 0
+                              自动降载=optimize, 本机告警=bool(tray and tray.local_alerts),
+                              调度设置异常=error.startswith("调度设置"))
+            capped = [item.row.name for item in tracked.values() if item.affinity is not None]
+            graphics = dict(显卡百分比=round(load.gpu, 1) if load.gpu is not None else None,
+                            显卡3D百分比=round(load.graphics, 1) if load.graphics is not None else None,
+                            显卡计算百分比=round(load.compute, 1) if load.compute is not None else None,
+                            专用显存GB=round(load.vram, 2) if load.vram is not None else None,
+                            显卡温度=amd.get("edge"), 显卡热点=load.hotspot, 板卡功耗W=amd.get("board"))
+            assessment.update(大型压缩数=len(application_load.archives), 压缩错峰数=staggered,
+                              加急原因=boost, 后台渲染限核=prefs.blender, 限核进程数=len(capped),
+                              已限制渲染进程=sum(name in apps.BROWSERS for name in capped),
+                              Blender限核数=capped.count("blender.exe"))
+            since = surge.since if boost else policy.since
+            assessment["恢复观察秒数"] = int(now - since) if active and since is not None else 0
             assessment["已用内存GB"] = round(total_ram-load.free, 2)
             assessment["物理内存GB"] = round(total_ram, 2)
             level = assessment["风险等级"]
             alert = notices.update(assessment, load, error, now, cpus, gpus, stamp)
+            announce = bool(pending and not counting)
+            counting = bool(pending)
+            if announce:
+                alert = assessment["重启保护"] + "。请保存工作，右键托盘可停用应急重启。"
             push = wx.update(assessment, load, now, stamp)
             history.append([stamp.replace(" ", "T"), round(load.cpu, 1),
                             None if load.gpu is None else round(load.gpu, 1),
                             round(load.free, 2), round(load.commit, 1)])
-            stats = (state, cpus, gpus, error)
+            recorder.append(dict(时间=stamp, 新增显卡超时=new_timeouts, CPU=round(load.cpu, 1), 可用GB=round(load.free, 2),
+                                 提交百分比=round(load.commit, 1), 模式=prefs.mode, 风险=level, 加急原因=boost,
+                                 CPU降级=cpus, GPU降级=gpus, 限核=len(capped), Blender限核=capped.count("blender.exe"),
+                                 大型压缩数=len(application_load.archives), 压缩错峰数=staggered,
+                                 作业数=jobs, 异常=error, 激进重启=assessment.get("激进重启", False),
+                                 提交高压秒数=assessment.get("提交高压秒数"), 提交峰值次数=assessment.get("提交峰值次数"),
+                                 激进原因=assessment.get("激进原因", ""),
+                                 重启倒计时=assessment.get("重启倒计时"), 重启保护=assessment["重启保护"], **graphics))
+            assessment["采样记录异常"] = recorder.failed
+            stats = (state, cpus, gpus, len(capped), staggered, boost, error)
             if stats != previous:
-                logging.info("%s %s CPU 调整 %d 个，GPU 调整 %d 个 %s %s",
-                             state, load.summary(), cpus, gpus, "、".join(load.reasons()), error)
+                logging.info("%s %s CPU 调整 %d 个，GPU 调整 %d 个，限核 %d 个，压缩错峰 %d 个 %s %s %s",
+                             state, load.summary(), cpus, gpus, len(capped), staggered, boost, "、".join(load.reasons()), error)
                 previous = stats
             write_status(state, CPU百分比=round(load.cpu, 1),
-                         显卡3D百分比=None if load.gpu is None else round(load.gpu, 1),
+                         **graphics,
                          可用内存GB=round(load.free, 2), 系统提交百分比=round(load.commit, 1),
                          当前超限项=load.reasons(), 已调低CPU优先级进程数=cpus,
-                         已调低GPU优先级进程数=gpus, 异常=error, 告警历史=list(notices.events),
+                         已调低GPU优先级进程数=gpus, 异常=error, **display.status(notices.events),
                          采样记录=list(history), 企业微信=push, **assessment, **counts)
             if tray:
-                style = icon_state(level, error, optimize, cpus + gpus + assessment["已限制渲染进程"])
+                style = icon_state("危险" if boost else level, error, optimize, cpus + gpus + len(capped))
                 summary = {"paused": "降载已暂停", "relief": "正在降载",
                            "danger": error or level, "loadguard": state}[style]
-                tray.update(f"LoadGuard · {prefs.mode} · {summary}\n{load.summary()}", alert, style)
+                if boost:
+                    summary = f"加急 · {boost}，限核 {len(capped)} 个"
+                if pending:
+                    summary = assessment["重启保护"]
+                tray.update(f"LoadGuard · {prefs.mode} · {summary}\n{load.summary()}", display.notification(alert), style,
+                            countdown=announce)
     finally:
         for _ in range(3):
             reconcile(tracked, [])
@@ -1066,6 +1295,9 @@ def monitor(stop, hosts):
         write_status("已停止", 未恢复进程数=len(tracked))
         if counters:
             counters.close()
+        recorder.close()
+        display.close()
+        sensors.close()
         if tray:
             tray.close()
 
@@ -1085,11 +1317,11 @@ def panel_delta(previous, state):
 
 
 class PanelData:
-    """只读本机状态，仅允许保存调度模式和进程名，不能控制电源或执行命令。"""
+    """读取本机状态和保存调度选项，不能控制电源或执行命令。"""
 
-    def save_schedule(self, mode, extra):
+    def save_schedule(self, mode, extra, blender=True):
         try:
-            return {"saved": apps.save_preferences(PREFERENCES, mode, extra)}
+            return {"saved": apps.save_preferences(PREFERENCES, mode, extra, blender)}
         except ValueError as exc:
             return {"error": str(exc)}
         except OSError:
@@ -1113,6 +1345,52 @@ class PanelData:
             return {}
 
 
+def valid_studio_layout(value):
+    if not isinstance(value, dict) or set(value) != {"normal", "immersive"}:
+        return False
+    for options in value.values():
+        if (not isinstance(options, dict) or set(options) != {"mode", "columns", "zoom", "labels"}
+                or options["mode"] not in ("auto", "fixed", "fit")
+                or options["labels"] not in ("auto", "full", "short", "mini")
+                or type(options["columns"]) is not int or not 1 <= options["columns"] <= 8
+                or type(options["zoom"]) is not int or not 40 <= options["zoom"] <= 150):
+            return False
+    return True
+
+
+STUDIO_MOTION_MODES = ("continuous", "auto", "smooth", "paused")
+
+
+def read_studio_preference(name, valid, default):
+    try:
+        value = json.loads((ROOT / ".local" / name).read_text(encoding="utf-8-sig"))
+        if valid(value):
+            return value
+    except (OSError, ValueError, RecursionError):
+        pass
+    return default
+
+
+def read_studio_layout():
+    return read_studio_preference("studio-layout.json", lambda v: v is False or valid_studio_layout(v), None)
+
+
+def read_studio_motion():
+    return read_studio_preference("studio-motion.json", lambda v: v in STUDIO_MOTION_MODES, "continuous")
+
+
+def save_studio_preference(name, value):
+    path = ROOT / ".local" / name
+    try:
+        path.parent.mkdir(exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(value), encoding="utf-8")
+        tmp.replace(path)
+        return True
+    except OSError:
+        return False
+
+
 class DesktopPanel(PanelData):
     """只接受本次跟踪的轮次标识，页面不能指定文件路径或跳转地址。"""
 
@@ -1122,6 +1400,17 @@ class DesktopPanel(PanelData):
 
     def window_action(self, action):
         return self._frame is not None and self._frame.send(action)
+
+    def save_studio_layout(self, value):
+        # 关闭记忆时只保留开关，不记录会话内容或运行标识。
+        if value is not False and not valid_studio_layout(value):
+            return False
+        return save_studio_preference("studio-layout.json", value)
+
+    def save_studio_motion(self, value):
+        if value not in STUDIO_MOTION_MODES:
+            return False
+        return save_studio_preference("studio-motion.json", value)
 
     def read_sessions(self):
         return self._tracker.snapshot()
@@ -1188,12 +1477,36 @@ def panel_html():
     # 桌面 WebView 使用内存页面，没有相对资源根目录。
     material = PANEL.with_name("glass.css").read_text(encoding="utf-8")
     html = html.replace('<link rel="stylesheet" href="glass.css">', '<style>' + material + '</style>')
+    hints = PANEL.with_name("hints.js").read_text(encoding="utf-8")
+    html = html.replace('<script src="hints.js"></script>', '<script>' + hints + '</script>')
+    studio = PANEL.with_name("studio.css").read_text(encoding="utf-8")
+    scripts = "const savedStudioLayout=" + json.dumps(read_studio_layout()) + ";\n"
+    scripts += "const savedStudioMotion=" + json.dumps(read_studio_motion()) + ";\n"
+    scripts += "\n".join(PANEL.with_name(name).read_text(encoding="utf-8")
+                        for name in ("studio-hands.js", "studio-themes.js", "studio-workbenches.js",
+                                     "studio-art.js", "studio-match.js", "studio-layout.js", "studio.js"))
+    html = html.replace('<!-- desktop-studio -->',
+                        f"<style>{studio}</style><script>{scripts}</script>")
     for name in ("loadguard.svg", "compact.svg"):
         asset = BRAND / name
         if asset.is_file():
             data = base64.b64encode(asset.read_bytes()).decode("ascii")
             html = html.replace("brand/" + name, "data:image/svg+xml;base64," + data)
     return html
+
+
+def find_panel():
+    """按标题逐个查找 WinForms 主窗，包括已贴边隐藏的面板。"""
+    # Windows 可能为同名浏览器标签创建多个 Shell 代理窗口。
+    try:
+        hwnd = gui.FindWindow(None, PANEL_TITLE)
+        while hwnd:
+            if gui.GetClassName(hwnd).startswith("WindowsForms10.Window."):
+                return hwnd
+            hwnd = gui.FindWindowEx(0, hwnd, None, PANEL_TITLE)
+    except gui.error:
+        pass  # 查找期间窗口可能已关闭，面板入口仍有单实例保护。
+    return 0
 
 
 def activate_panel(hwnd):
@@ -1275,9 +1588,42 @@ def prepare_panel(window, api):
     fit()
 
 
+def panel_renderer():
+    """仅接受本机明确选择的软件渲染，不从配置拼接浏览器参数。"""
+    if WEBVIEW_ARGUMENTS in os.environ:
+        return "external"
+    try:
+        options = json.loads(PANEL_PREFERENCES.read_text(encoding="utf-8-sig"))
+        if isinstance(options, dict) and options.get("renderer") == "software":
+            return "software"
+    except (OSError, ValueError):
+        pass
+    return "default"
+
+
+@contextmanager
+def panel_rendering(window):
+    """仅在独立面板创建 WebView2 环境时请求软件渲染。"""
+    if panel_renderer() != "software":
+        yield
+        return
+
+    def restore():
+        if os.environ.get(WEBVIEW_ARGUMENTS) == "--disable-gpu":
+            os.environ.pop(WEBVIEW_ARGUMENTS, None)
+
+    # pywebview 在 before_show 前创建 Edge 控件。先还原再启动跟踪，避免传给后续子进程。
+    window.events.before_show += restore
+    os.environ[WEBVIEW_ARGUMENTS] = "--disable-gpu"
+    try:
+        yield
+    finally:
+        restore()  # 控件初始化异常时也还原。
+
+
 def show_panel(check=None, tracker=None):
     if not check:
-        hwnd = gui.FindWindow(None, PANEL_TITLE)
+        hwnd = find_panel()
         if hwnd:
             activate_panel(hwnd)
             return
@@ -1306,12 +1652,13 @@ def show_panel(check=None, tracker=None):
     win = webview.create_window(PANEL_TITLE, html=html, js_api=api, text_select=True, width=1060,
                                 background_color="#f2f5fc",
                                 height=800, min_size=(430, 540), hidden=bool(check), focus=not check)
-    win.events.before_show += lambda: prepare_panel(win, api)
-    if tracker is not None:
-        win.events.before_show += lambda: watch_sessions(win.native, tracker, exit_signal)
     try:
-        webview.start(check, win if check else None, gui="edgechromium", http_server=False, private_mode=True,
-                      icon=str(APP_ICON) if APP_ICON.is_file() else None)
+        with panel_rendering(win):
+            win.events.before_show += lambda: prepare_panel(win, api)
+            if tracker is not None:
+                win.events.before_show += lambda: watch_sessions(win.native, tracker, exit_signal)
+            webview.start(check, win if check else None, gui="edgechromium", http_server=False, private_mode=True,
+                          icon=str(APP_ICON) if APP_ICON.is_file() else None)
     finally:
         if tracker is not None:
             tracker.stop()

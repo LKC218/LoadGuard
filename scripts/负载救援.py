@@ -1,4 +1,5 @@
 """后台监控的本机分级救援。没有远程命令入口。"""
+from collections import deque
 from dataclasses import dataclass
 import logging
 import os
@@ -19,6 +20,11 @@ OPTIONS = r"Software\PlaywrightLoadMonitor\Recovery"
 WINDOW = 86400
 NEED = 300
 GRACE = 60
+FAST_NEED = 15
+FAST_GRACE = 10
+MAX_GAP = 8
+COMMIT_RECOVER = 95
+MEMORY_CAUSE = "系统提交量接近上限"
 DOWN = {"服务已停止", "远控进程缺失"}
 HUNG = {"桌面与 T3 均无响应", "桌面无响应"}
 
@@ -42,6 +48,11 @@ def remember(name, value):
 def enabled():
     # 只有当前账户明确开启后才能申请重启。复制脚本、键值丢失或无法读取时均关闭。
     return setting("Enabled", 0) == 1
+
+
+def aggressive():
+    # 已开启旧版应急重启的账户也必须单独选择激进策略。
+    return setting("Aggressive", 0) == 1
 
 
 def cooldown(now):
@@ -105,12 +116,26 @@ def recover_uu(rows):
         return "恢复未确认"
 
 
-def task_guard(rows):
-    """只在极危后进行额外检查。未知窗口、其他登录会话及潜在作业一律拦截。"""
+def session_guard():
+    """不让当前账户替其他登录会话决定重启。"""
     try:
         session = win32ts.ProcessIdToSessionId(os.getpid())
-        if any(s["SessionId"] not in (0, session) for s in win32ts.WTSEnumerateSessions()):
+        sessions = {s["SessionId"] for s in win32ts.WTSEnumerateSessions()}
+        if session not in sessions:
+            return "无法核实登录会话"
+        if sessions - {0, session}:
             return "有其他登录会话"
+        return ""
+    except Exception:
+        return "无法核实登录会话"
+
+
+def task_guard(rows):
+    """常规模式核实任务、窗口和交互状态。"""
+    try:
+        if reason := session_guard():
+            return reason
+        session = win32ts.ProcessIdToSessionId(os.getpid())
         idle = (win32api.GetTickCount() - win32api.GetLastInputInfo()) & 0xffffffff
         if idle < 300000:
             return "最近有键鼠操作"
@@ -153,14 +178,14 @@ def task_guard(rows):
         return "无法核实任务"
 
 
-def request_restart():
+def request_restart(*, fast=False):
     """仅允许无强制关闭标志的 Windows 正常重启。倒计时在本进程内完成。"""
     now = int(time.time())
-    if not enabled() or cooldown(now):
+    if not enabled() or aggressive() != fast or cooldown(now):
         return "已拦截"
     try:
         remember("LastRequest", now)
-        if setting("LastRequest", None) != now or not enabled():
+        if setting("LastRequest", None) != now or not enabled() or aggressive() != fast:
             return "保护状态未写入"
         exe = Path(win32api.GetSystemDirectory()) / "shutdown.exe"
         result = subprocess.run([str(exe), "/r", "/t", "0"], shell=False, check=False, timeout=8,
@@ -178,10 +203,44 @@ class Reading:
     jobs: int | None
     uu: str
     adjusted: bool
+    critical: str = ""
+    commit: float | None = None
+
+
+class CommitWindow:
+    """累计已过去的有效采样间隔，独立记录从 98% 以下升至线上的时刻。"""
+    def __init__(self):
+        self.intervals = deque()
+        self.peaks = deque()
+        self.last = None
+        self.seconds = 0
+        self.trigger = ""
+
+    def update(self, now, commit):
+        if self.last is not None:
+            at, previous = self.last
+            if previous >= 97:
+                self.intervals.append((at, now))
+        else:
+            previous = 0
+        self.last = now, commit
+        if previous < 98 <= commit:
+            self.peaks.append(now)
+        while self.peaks and self.peaks[0] <= now - 300:
+            self.peaks.popleft()
+        cutoff = now - 60
+        while self.intervals and self.intervals[0][1] <= cutoff:
+            self.intervals.popleft()
+        self.seconds = sum(end - max(start, cutoff) for start, end in self.intervals)
+        if not self.trigger:
+            if len(self.peaks) >= 2 and commit >= 98:
+                self.trigger = "5 分钟内多次达到 98%"
+            elif self.seconds >= 20 and max(previous, commit) >= 97 and commit >= COMMIT_RECOVER:
+                self.trigger = "近 60 秒提交量 ≥ 97% 累计满 20 秒"
 
 
 class Rescue:
-    """每次采样都复核条件。任何缺测、恢复、任务或重载都会撤销待执行状态。"""
+    """每次采样复核。激进策略只跳过任务和远控等前提，保留撤销与最终复核。"""
     def __init__(self):
         self.prev = None
         self.start = {}
@@ -193,6 +252,9 @@ class Rescue:
         self.did_adjust = False
         self.result = ""
         self.last_action = None
+        self.policy = None
+        self.cause = ""
+        self.memory = CommitWindow()
 
     def duration(self, name, ok, now):
         if not ok:
@@ -205,11 +267,17 @@ class Rescue:
         self.attempted = self.did_adjust = False
         self.limited_after = None
         self.prev = None
+        self.cause = ""
+        self.memory = CommitWindow()
 
     def update(self, now, reading, *, active, pressure, rows, check, stop):
         r = reading
-        if self.prev is not None and not 0 < now-self.prev <= 8:
+        permit = enabled()
+        fast = permit and aggressive()
+        if (self.policy != (permit, fast) or
+                (self.prev is not None and not 0 < now-self.prev <= MAX_GAP)):
             self.gap()
+        self.policy = permit, fast
         self.prev = now
         ok = r.complete and r.jobs is not None
         if not ok or not active:
@@ -233,17 +301,44 @@ class Rescue:
         elapsed = self.duration("severe", ok and active and r.severe, now)
         stalled = self.duration("hung", ok and r.stalled, now)
         quiet = self.duration("quiet", ok and r.jobs == 0, now)
-        permit = enabled()
         locked = cooldown(time.time()) or self.used
+        valid_commit = r.commit is not None and 0 <= r.commit <= 100
+        watching = fast and ok and valid_commit and not locked
+        if not watching:
+            self.memory = CommitWindow()
+        else:
+            # 已触发后明显回落，丢弃用过的证据。未触发的短暂波动仍纳入窗口。
+            if self.memory.trigger and r.commit < COMMIT_RECOVER:
+                self.memory = CommitWindow()
+            self.memory.update(now, r.commit)
+        cumulative = self.memory.trigger
+        cause = (cumulative or r.critical) if watching else ""
+        if cause != self.cause:
+            self.start.pop("critical", None)
+            # 持续高压倒计时期间也可能达到累计线，同一次内存压力不能从头倒计时。
+            if not (cumulative and self.cause == MEMORY_CAUSE):
+                self.start.pop("grace", None)
+            self.cause = cause
+        observed = self.duration("critical", bool(cause), now)
         reason = ""
         if not permit:
             reason = "已停用应急重启"
         elif locked:
             reason = self.result or "24 小时保护期"
-        elif not ok:
+        elif not ok or (fast and not valid_commit):
             reason = "数据不完整，暂缓处理"
+        elif fast:
+            if not cause:
+                reason = "未达到激进重启条件，运行中的任务不会拦截"
+            elif not cumulative and observed < FAST_NEED:
+                reason = f"{cause}，持续观察 {observed}/{FAST_NEED} 秒"
+            else:
+                reason = session_guard()
+                if reason and cumulative:
+                    # 会话拦截后不能沿用此前的累计触发，须重新收集证据。
+                    self.memory = CommitWindow()
         elif r.jobs:
-            reason = "任务运行中，已保护"
+            reason = "检测到运行中的任务，已拦截应急重启"
         elif elapsed < NEED or stalled < NEED or waited < NEED:
             reason = "未达到持续失灵条件"
         elif failed < NEED:
@@ -253,28 +348,41 @@ class Rescue:
         else:
             reason = task_guard(rows)
         countdown = self.duration("grace", not reason, now)
-        if not reason and countdown >= GRACE:
+        grace = FAST_GRACE if fast else GRACE
+        if not reason and countdown >= grace:
             self.start.pop("grace", None)
             try:
                 # 再次读取机器状态，不信任页面、缓存文件或上次扫描结果。
                 fresh, live_rows = check()
-                safe = (fresh.complete and fresh.severe and fresh.stalled and fresh.jobs == 0
-                        and fresh.uu in DOWN and not task_guard(live_rows)
-                        and 0 <= time.monotonic() - now <= 4 and not stop())
+                if fast:
+                    still_high = (fresh.commit is not None and 0 <= fresh.commit <= 100 and
+                                  (fresh.commit >= COMMIT_RECOVER if cumulative else fresh.critical == cause))
+                    confirmed = bool(cause) and still_high and not session_guard()
+                else:
+                    confirmed = (fresh.severe and fresh.stalled and fresh.jobs == 0
+                                 and fresh.uu in DOWN and not task_guard(live_rows))
+                safe = (fresh.complete and confirmed and enabled() and aggressive() == fast
+                        and not cooldown(time.time()) and 0 <= time.monotonic() - now <= 4 and not stop())
             except Exception:
                 safe = False
             if safe:
                 self.used = True
-                self.result = request_restart()
+                self.result = request_restart(fast=fast)
                 reason = self.result
-                logging.warning("[极危] %s", reason)
+                logging.warning("[极危] %s，%s", cause or "常规应急条件满足", reason)
             else:
+                self.start.pop("critical", None)
+                self.memory = CommitWindow()
                 reason = "最终核查未通过"
-        remaining = None if reason else GRACE-countdown
+        remaining = None if reason else grace-countdown
         action = (f"等待 {remaining} 秒后再次核查" if remaining is not None else reason)
+        if fast and remaining is not None:
+            action = f"{cause}，{remaining} 秒后复核并请求正常重启"
         if (remaining is not None) != bool(self.last_action):
             logging.info("应急观察 %s", action)
         self.last_action = remaining is not None
-        return dict(自动重启=permit, 重启保护=action, 重启倒计时=remaining, 重启冷却=locked or self.used,
+        return dict(自动重启=permit, 激进重启=fast, 激进原因=cause, 激进观察秒数=observed,
+                    提交高压秒数=int(self.memory.seconds), 提交峰值次数=len(self.memory.peaks),
+                    重启保护=action, 重启倒计时=remaining, 重启冷却=permit and (locked or self.used),
                     远控服务=r.uu, 远控恢复=self.remedy, 恢复失败秒数=failed, 应急压力秒数=elapsed,
                     应急失灵秒数=stalled, 降载观察秒数=waited, 限制新增测试=self.limited_after is not None)
