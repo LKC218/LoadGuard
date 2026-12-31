@@ -49,11 +49,148 @@ class SessionTests(unittest.TestCase):
         self.write("threads VALUES(?,?,1,?,?,?)", (tid, "<标题>", json.dumps(meta or {}), deleted, archived))
         self.write("runs VALUES(?,?,?,?,?,?)", (name, tid, status, stamp(1), end, "{}"))
 
+    def agent_table(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.executescript(f"""
+                CREATE TABLE {t3.PREFIX}subagents(subagent_id PRIMARY KEY, thread_id, run_id,
+                    child_thread_id, origin, status, started_at, completed_at, payload_json);
+                CREATE INDEX by_parent ON {t3.PREFIX}subagents(thread_id,status,run_id);
+            """)
+
+    def agent(self, name, run="parent", *, thread="parent", child=None, origin="provider_native",
+              status="running", at=2, ended=None, **fields):
+        payload = dict(prompt="私密指令", result="私密输出", title="内部标题", **fields)
+        self.write("subagents VALUES(?,?,?,?,?,?,?,?,?)",
+                   (name, thread, run, child, origin, status, stamp(at), ended, json.dumps(payload)))
+
+    def test_agent_models_and_old_database(self):
+        self.task("parent", meta={"modelSelection": {"model": "unrelated-default"}})
+        self.task("missing")
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute(f"UPDATE {t3.PREFIX}runs SET payload_json=? WHERE run_id='parent'",
+                       (json.dumps({"modelSelection": {"model": "gpt-test"}}),))
+            db.commit()
+        self.tracker.poll()
+        rows = {row["run"]: row for row in self.tracker.active}
+        self.assertEqual(rows["parent"]["agents"], [
+            dict(id="parent", model="gpt-test", origin="main", status="running")])
+        self.assertIsNone(rows["missing"]["agents"][0]["model"])
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute(f"CREATE TABLE {t3.PREFIX}subagents(subagent_id,thread_id)")
+        self.assertFalse(self.tracker.poll())
+        self.assertFalse(self.tracker.error)
+        self.assertEqual(len(self.tracker.active), 2)
+
+    def test_active_agents_are_attached_to_exact_parent_run_only(self):
+        self.agent_table()
+        self.task("parent")
+        self.task("queued", "queued", tid="parent")
+        self.task("other")
+        self.task("child-run", tid="child",
+                  meta={"lineage": {"relationshipToParent": "subagent", "parentThreadId": "parent"}})
+        self.agent("b", child="child", origin="app_owned", status="waiting", at=4,
+                   model="default", modelSelection={"model": "selected"}, executedModel="gemini-test")
+        self.agent("a", status="pending", modelSelection={"model": "gpt-mini"})
+        self.agent("duplicate", child="child", at=5)
+        self.agent("c", model="legacy", at=6)
+        self.agent("other-agent", run="other", thread="other", model={"not": "text"})
+        self.agent("mismatch", run="parent", thread="other")
+        self.agent("old", run="previous")
+        self.agent("later", run="queued")
+        self.agent("orphan", run=None)
+        original = self.path.read_bytes()
+        self.assertFalse(self.tracker.poll())
+        self.assertEqual(original, self.path.read_bytes())
+        rows = {row["run"]: row["agents"] for row in self.api.read_sessions()["active"]}
+        self.assertEqual(set(rows), {"parent", "other"})
+        self.assertEqual(rows["parent"][1:], [
+            dict(id="a", model="gpt-mini", origin="provider_native", status="pending"),
+            dict(id="b", model="gemini-test", origin="app_owned", status="waiting"),
+            dict(id="c", model="legacy", origin="provider_native", status="running")])
+        self.assertEqual(rows["other"][1]["id"], "other-agent")
+        self.assertIsNone(rows["other"][1]["model"])
+        self.assertFalse(self.api.open_session("a"))
+        self.assertFalse(self.tracker.recent)
+
+    def test_unavailable_or_inactive_agents_are_not_counted(self):
+        self.agent_table()
+        self.task("parent")
+        for status in ("idle", "completed", "interrupted", "cancelled", "failed", "unknown"):
+            self.agent(status, status=status)
+        self.agent("ended", ended=stamp(9))
+        self.agent("parked", parked=True)
+        self.agent("workflow", workflow={"step": 1})
+        self.write("subagents VALUES(?,?,?,?,?,?,?,?,?)",
+                   ("broken", "parent", "parent", None, "app_owned", "running", stamp(2), None, "{"))
+        for name in ("archived", "deleted", "moved", "unrelated", "sideChat", "workflowStep"):
+            parent = "other" if name == "unrelated" else "parent"
+            lineage = {"relationshipToParent": "subagent", "parentThreadId": parent}
+            if name in ("sideChat", "workflowStep"):
+                lineage[name] = {}
+            meta = {"lineage": lineage}
+            if name == "moved":
+                meta["handoff"] = {"state": "moved"}
+            self.task(name, meta=meta, archived=stamp(2) if name == "archived" else None,
+                      deleted=stamp(2) if name == "deleted" else None)
+            self.agent(name, child=name)
+        self.assertFalse(self.tracker.poll())
+        self.assertFalse(self.tracker.error)
+        self.assertEqual([len(row["agents"]) for row in self.tracker.active], [1])
+
+    def test_agent_lifecycle_changes_revision_without_new_session_or_alert(self):
+        self.agent_table()
+        self.task("parent")
+        self.tracker.poll()
+        before = self.tracker.revision
+        for i in range(6):
+            self.agent(str(i), at=9-i)
+        self.assertFalse(self.tracker.poll())
+        self.assertEqual(self.tracker.revision, before+1)
+        self.assertEqual([a["id"] for a in self.tracker.active[0]["agents"][1:]], list("543210"))
+        self.tracker.poll()
+        self.assertEqual(self.tracker.revision, before+1)
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute(f"UPDATE {t3.PREFIX}subagents SET status='completed'")
+            db.commit()
+        self.assertFalse(self.tracker.poll())
+        self.assertEqual(self.tracker.revision, before+2)
+        self.assertEqual(len(self.tracker.active[0]["agents"]), 1)
+        self.assertFalse(self.tracker.recent)
+
+    def test_studio_wait_replacement_and_cancel_are_not_completion(self):
+        self.agent_table()
+        self.task("parent")
+        self.agent("first", status="pending")
+        self.assertFalse(self.tracker.poll())
+        before = self.tracker.revision
+        for status in ("running", "waiting", "running", "interrupted"):
+            with closing(sqlite3.connect(self.path)) as db:
+                db.execute(f"UPDATE {t3.PREFIX}subagents SET status=?", (status,))
+                db.commit()
+            self.assertFalse(self.tracker.poll())
+            team = self.tracker.active[0]["agents"]
+            if status == "interrupted":
+                self.assertEqual(len(team), 1)
+            else:
+                self.assertEqual(team[1]["status"], status)
+            self.assertFalse(self.tracker.recent)
+        self.assertEqual(self.tracker.revision, before + 4)
+        self.agent("replacement", origin="app_owned", executedModel="gemini-test")
+        self.assertFalse(self.tracker.poll())
+        self.assertEqual(self.tracker.active[0]["agents"][1]["id"], "replacement")
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute(f"UPDATE {t3.PREFIX}runs SET status='cancelled',completed_at=?", (stamp(12),))
+            db.commit()
+        self.assertFalse(self.tracker.poll())
+        self.assertEqual(self.tracker.active, [])
+        self.assertEqual(self.tracker.recent, [])
+
     def test_isolated_module_and_api(self):
         self.assertFalse(app.session_tracker().snapshot()["ready"])
         public = {name for name in dir(self.api) if not name.startswith("_")}
         self.assertEqual(public, {"read_status", "save_schedule", "read_sessions", "open_session",
-                                  "dismiss_session", "session_sound", "window_action"})
+                                  "dismiss_session", "session_sound", "window_action", "save_studio_layout",
+                                  "save_studio_motion"})
         self.assertFalse(self.api.window_action("pin"))
 
     def test_exclusions_and_duplicate_queued(self):
@@ -86,7 +223,7 @@ class SessionTests(unittest.TestCase):
         rows = {r["run"]: r for r in self.tracker.active}
         self.assertEqual((rows["a"]["done"], rows["a"]["total"], rows["a"]["step"]), (1, 2, "第二步"))
         self.assertEqual([rows[x]["activity"] for x in "bcd"], ["执行命令", "等你答复", "等你确认"])
-        self.assertEqual(rows["a"]["project"], "项目")
+        self.assertEqual((rows["a"]["project_id"], rows["a"]["project"]), (1, "项目"))
         self.assertNotIn("total", rows["b"])
 
     def test_short_tasks_limit_and_clear(self):
@@ -104,6 +241,24 @@ class SessionTests(unittest.TestCase):
         self.task("next", "completed", stamp(18), tid="6")
         self.assertTrue(self.tracker.poll())
         self.assertEqual(self.tracker.recent[0]["run"], "next")
+
+    def test_clear_visible_reminders_preserves_active_and_new_completions(self):
+        self.task("active")
+        self.task("first", "completed", stamp(11))
+        self.task("second", "completed", stamp(12))
+        self.tracker.poll()
+        visible = [r["run"] for r in self.api.read_sessions()["recent"]]
+        self.task("new", "completed", stamp(13))
+        self.tracker.poll()
+        revision = self.tracker.revision
+        result = self.api.dismiss_session(visible)
+        self.assertEqual(result["revision"], revision + 1)
+        self.assertEqual([r["run"] for r in result["recent"]], ["new"])
+        self.assertEqual([r["run"] for r in result["active"]], ["active"])
+        self.assertEqual(self.api.dismiss_session(visible), result)
+        self.assertFalse(self.api.dismiss_session(["new"])["recent"])
+        self.assertFalse(self.tracker.poll())
+        self.assertFalse(self.tracker.recent)
 
     def test_late_and_simultaneous_completions_without_replaying_dismissed_runs(self):
         self.task("first", "completed", stamp(20))

@@ -7,10 +7,12 @@ import os
 import struct
 import sys
 import unittest
+from contextlib import ExitStack
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # 与项目规范的 python -I 兼容
 import 负载监控 as m
+import 排队运行 as queue
 
 
 NORMAL = m.Load(25, 25, 12, 60)
@@ -70,6 +72,61 @@ class MonitorTests(unittest.TestCase):
         result._NewEnum.return_value._oleobj_.Next.side_effect = [(object(),), OSError("中途失败")]
         with patch.object(m.win32com.client.dynamic, "DumbDispatch"), self.assertRaises(OSError):
             list(m.process_records(result))
+
+    @unittest.skipUnless(struct.calcsize("P") == 8, "32 位监控使用 WMI")
+    def test_native_process_identity_matches_wmi(self):
+        pid = os.getpid()
+        wmi = m.win32com.client.GetObject(r"winmgmts:\\.\root\cimv2")
+        reference = m.snapshot(wmi)[pid]
+        scan = m.process_scan
+        command = scan._command
+
+        # 只核验测试进程自身的命令行。
+        def own_command(current, created, buffer):
+            return command(current, created, buffer) if current == pid else ""
+
+        with patch.object(scan, "_command", side_effect=own_command), \
+                patch.object(m, "snapshot", side_effect=AssertionError("意外回退")):
+            actual = m.sample_processes(wmi)[pid]
+        self.assertEqual((actual.name, actual.parent, actual.timestamp()),
+                         (reference.name, reference.parent, reference.timestamp()))
+        self.assertTrue(actual.cmd == reference.cmd)
+        self.assertGreaterEqual(actual.ticks, reference.ticks)
+        self.assertGreater(actual.ram, 0)
+        with self.assertRaises(OSError):
+            command(pid, 0, m.ct.create_string_buffer(1024))
+
+    def test_native_invalid_offsets_and_strings_rejected(self):
+        scan = m.process_scan
+        size = m.ct.sizeof(scan._Process)
+        buffer = m.ct.create_string_buffer(size + 32)
+        item = scan._Process.from_buffer(buffer)
+        item.pid, item.session, item.created = 1, m.SESSION, 1
+        item.image.length = item.image.capacity = 4
+        item.image.address = m.ct.addressof(buffer) + size
+        buffer[size:size+4] = "应用".encode("utf-16-le")
+        self.assertEqual([n for n, _ in scan._entries(buffer, len(buffer), m.SESSION)], ["应用"])
+        self.assertEqual(list(scan._entries(buffer, len(buffer), m.SESSION + 1)), [])
+        for offset in (1, size + 1, len(buffer) + 8):
+            item.next = offset
+            with self.assertRaises(ValueError):
+                list(scan._entries(buffer, len(buffer), m.SESSION))
+        item.next = 0
+        with self.assertRaises(ValueError):
+            list(scan._entries(buffer, size + 2, m.SESSION))
+
+    def test_native_scan_failures_retry_whole_query_and_do_not_cache(self):
+        wmi = Mock()
+        first = {1: m.Row("cmd.exe", 1, 0, "a", "")}
+        second = {2: m.Row("node.exe", 2, 0, "b", "")}
+        with patch.object(m.process_scan, "read", side_effect=[OSError(), ValueError(), first]) as read, \
+                patch.object(m, "snapshot", side_effect=[second, RuntimeError("WMI 异常")]) as fallback:
+            self.assertEqual(m.sample_processes(wmi), second)
+            with self.assertRaises(RuntimeError):
+                m.sample_processes(wmi)
+            self.assertEqual(m.sample_processes(wmi), first)
+            self.assertEqual(read.call_count, 3)
+            self.assertEqual(fallback.call_count, 2)
 
     def test_version_file_and_runtime_version_use_semver(self):
         version = (m.ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
@@ -159,10 +216,13 @@ class MonitorTests(unittest.TestCase):
 
     def test_extra_jobs_in_final_recheck(self):
         p = m.Row("handbrakecli.exe", 123, 0, "20261226064654.421588-480", "")
-        with patch.object(m, "snapshot", return_value={123:p}), patch.object(m, "responsiveness",return_value="桌面无响应"), \
+        with patch.object(m.process_scan, "read", side_effect=AssertionError("最终复核须独立查询 WMI")), \
+                patch.object(m, "snapshot", return_value={123:p}) as query, \
+                patch.object(m, "responsiveness",return_value="桌面无响应"), \
                 patch.object(m.rescue, "remote_state", return_value="服务已停止"), patch.object(m, "Counters") as c:
             c.read.return_value = m.Load(99,99,.2,98)
             result, _ = m.final_reading(None, c, set())
+            query.assert_called_once_with(None)
             self.assertEqual(result.jobs, 1)
 
     def test_silent_mode_preserves_history_without_notifications(self):
@@ -237,8 +297,104 @@ class MonitorTests(unittest.TestCase):
         self.assertIn('href="glass.css"', m.PANEL.read_text(encoding="utf-8"))
         self.assertNotIn("url(", css)
 
+    def test_panel_hints_are_available_offline(self):
+        html = m.panel_html()
+        self.assertIn(m.PANEL.with_name("hints.js").read_text(encoding="utf-8"), html)
+        self.assertNotIn('src="hints.js"', html)
+        self.assertIn('src="hints.js"', m.PANEL.read_text(encoding="utf-8"))
+        self.assertNotIn(' title="', html)
+
+    def test_session_studio_is_packaged_only_in_desktop_panel(self):
+        html = m.panel_html()
+        self.assertNotIn("<!-- desktop-studio -->", html)
+        self.assertIn('<button>工作室</button>', html)
+        for name in ("studio.css", "studio-hands.js", "studio-themes.js", "studio-workbenches.js",
+                     "studio-art.js", "studio-match.js", "studio-layout.js", "studio.js"):
+            source = m.PANEL.with_name(name).read_text(encoding="utf-8")
+            self.assertIn(source, html)
+            self.assertNotIn(source, m.PANEL.read_text(encoding="utf-8"))
+            self.assertNotIn("Studio-Preview", source)
+            self.assertNotIn("https://", source)
+
+    def test_studio_layout_is_local_and_only_saves_valid_controls(self):
+        with TemporaryDirectory() as tmp, patch.object(m, "ROOT", Path(tmp)):
+            api = m.DesktopPanel(None)
+            self.assertIsNone(m.read_studio_layout())
+            normal = dict(mode="fixed", columns=8, zoom=40, labels="mini")
+            saved = dict(normal=normal, immersive=dict(normal, mode="fit", zoom=150))
+            self.assertTrue(api.save_studio_layout(saved))
+            self.assertEqual(m.read_studio_layout(), saved)
+            for extra in (dict(columns=9), dict(zoom=0), dict(zoom=True), dict(title="会话"),
+                          dict(labels="other"), dict(mode="</script>")):
+                self.assertFalse(api.save_studio_layout(dict(saved, normal=dict(normal, **extra))))
+            self.assertEqual(m.read_studio_layout(), saved)
+            self.assertTrue(api.save_studio_layout(False))
+            self.assertIs(m.read_studio_layout(), False)
+            (Path(tmp)/".local"/"studio-layout.json").write_text("{", encoding="utf-8")
+            self.assertIsNone(m.read_studio_layout())
+
+    def test_studio_motion_defaults_to_continuous_and_only_saves_modes(self):
+        with TemporaryDirectory() as tmp, patch.object(m, "ROOT", Path(tmp)):
+            api = m.DesktopPanel(None)
+            self.assertEqual(m.read_studio_motion(), "continuous")
+            for mode in ("continuous", "auto", "smooth", "paused"):
+                self.assertTrue(api.save_studio_motion(mode))
+                self.assertEqual(m.read_studio_motion(), mode)
+            for value in (None, True, {}, [], "</script>", "other"):
+                self.assertFalse(api.save_studio_motion(value))
+            self.assertEqual(m.read_studio_motion(), "paused")
+            self.assertIn('const savedStudioMotion="paused";', m.panel_html())
+            self.assertIsNone(m.read_studio_layout())
+            for invalid in ("{", '"</script>"', "[]"):
+                (Path(tmp)/".local"/"studio-motion.json").write_text(invalid, encoding="utf-8")
+                self.assertEqual(m.read_studio_motion(), "continuous")
+
+    def test_panel_renderer_requires_explicit_local_software_choice(self):
+        with TemporaryDirectory() as folder, patch.dict(os.environ), \
+                patch.object(m, "PANEL_PREFERENCES", Path(folder) / "panel.json"):
+            os.environ.pop(m.WEBVIEW_ARGUMENTS, None)
+            self.assertEqual(m.panel_renderer(), "default")
+            for source in ("{", "[]", '{"renderer":"other"}', '{"renderer":"software --extra"}'):
+                m.PANEL_PREFERENCES.write_text(source, encoding="utf-8")
+                self.assertEqual(m.panel_renderer(), "default")
+            m.PANEL_PREFERENCES.write_text('{"renderer":"software"}', encoding="utf-8-sig")
+            self.assertEqual(m.panel_renderer(), "software")
+            os.environ[m.WEBVIEW_ARGUMENTS] = "--existing"
+            with m.panel_rendering(Mock()):
+                self.assertEqual(m.panel_renderer(), "external")
+            self.assertEqual(os.environ[m.WEBVIEW_ARGUMENTS], "--existing")
+
+    def test_software_renderer_only_applies_during_panel_startup(self):
+        from webview.event import Event
+
+        with patch.dict(os.environ), patch.object(m, "panel_renderer", return_value="software"):
+            os.environ.pop(m.WEBVIEW_ARGUMENTS, None)
+            window = Mock()
+            window.events.before_show = Event(window, True)
+            with m.panel_rendering(window):
+                self.assertEqual(os.environ[m.WEBVIEW_ARGUMENTS], "--disable-gpu")
+                observed = []
+                window.events.before_show += lambda: observed.append(os.environ.get(m.WEBVIEW_ARGUMENTS))
+                window.events.before_show.set()
+                self.assertEqual(observed, [None])
+            self.assertNotIn(m.WEBVIEW_ARGUMENTS, os.environ)
+            with self.assertRaisesRegex(RuntimeError, "启动失败"):
+                with m.panel_rendering(window):
+                    raise RuntimeError("启动失败")
+            self.assertNotIn(m.WEBVIEW_ARGUMENTS, os.environ)
+
+    def test_panel_lookup_skips_shell_tab_proxies(self):
+        classes = {1: "Windows.Internal.Shell.TabProxyWindow",
+                   2: "Windows.Internal.Shell.TabProxyWindow",
+                   3: "WindowsForms10.Window.8.app.0.aec740_r29_ad1"}
+        with patch.object(m.gui, "FindWindow", return_value=1), \
+                patch.object(m.gui, "FindWindowEx", side_effect=[2, 0, 2, 3]), \
+                patch.object(m.gui, "GetClassName", side_effect=classes.__getitem__):
+            self.assertEqual(m.find_panel(), 0)
+            self.assertEqual(m.find_panel(), 3)
+
     def test_dashboard_already_visible_keeps_window_size(self):
-        with patch.object(m.gui, "FindWindow", return_value=42), \
+        with patch.object(m, "find_panel", return_value=42), \
                 patch.object(m.gui, "IsIconic", return_value=False), \
                 patch.object(m.gui, "ShowWindow") as show, \
                 patch.object(m.gui, "SetForegroundWindow") as focus:
@@ -458,18 +614,325 @@ class MonitorTests(unittest.TestCase):
 
 
 
+class DisplayEventTests(unittest.TestCase):
+    def setUp(self):
+        self.g = m.gpu_events
+        with patch.object(self.g.threading.Thread, "start"):
+            self.watch = self.g.Watcher()
+        self.now = self.watch.started
+        self.watch.started -= 60
+        self.watch.results.put(("System", self.now, []))
+
+    def test_select_only_windows_display_reports(self):
+        xml = """<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System>
+        <Provider Name="Windows Error Reporting"/><EventID>1001</EventID><Channel>Application</Channel>
+        <TimeCreated SystemTime="2026-12-29T03:56:48.1234567Z"/><EventRecordID>31</EventRecordID></System>
+        <EventData><Data Name="EventName">LiveKernelEvent</Data><Data Name="P1">141</Data>
+        <Data Name="ReportId">{ABC}</Data><Data Name="AttachedFiles">private.dmp</Data></EventData></Event>"""
+        at, code, report = self.g.parse(xml)
+        self.assertEqual((code, report), ("141","abc"))
+        self.assertAlmostEqual(at, m.datetime(2026,12,29,3,56,48,123456,tzinfo=m.timezone.utc).timestamp())
+        self.assertEqual(self.g.parse(xml.replace("141","117"))[1], "117")
+        for old,new in [("141","a1000001"),("141","a2000002"),("141","144"),
+                        ("LiveKernelEvent","APPCRASH"),("Windows Error Reporting","Other"),("1001","4101")]:
+            self.assertIsNone(self.g.parse(xml.replace(old,new)))
+        display = xml.replace("Application","System").replace("Windows Error Reporting","Display").replace("1001","4101")
+        self.assertEqual(self.g.parse(display)[1], "4101")
+        self.assertNotIn("private", str(self.g.parse(display)))
+
+    def test_replay_no_popup_then_one_new_incident(self):
+        old = [(self.now-120+i,"141","old") for i in range(4)]
+        self.watch.results.put(("Application", self.now, old))
+        self.assertEqual(self.watch.poll(), 0)
+        self.assertFalse(self.watch.notification(""))
+        self.assertEqual(self.watch.status([])["显卡超时次数"], 1)
+        recent = [(self.now-10+i,"141","sensitive-id") for i in range(4)]
+        self.watch.results.put(("Application", self.now, old+recent))
+        self.watch.results.put(("System", self.now, [(self.now-8,"4101",("utc","9"))]))
+        with self.assertLogs(level="WARNING") as log:
+            self.assertEqual(self.watch.poll(), 1)
+        self.assertNotIn("sensitive-id", str(log.output))
+        self.assertEqual(self.watch.notification("危险"),"危险")
+        alert = self.watch.notification("")
+        self.assertIn("141", alert)
+        self.assertIn("4101", alert)
+        self.watch.results.put(("Application", self.now, recent))
+        self.assertEqual(self.watch.poll(), 0)
+        self.assertFalse(self.watch.notification(""))
+        state = self.watch.status([["2000-01-01 00:00:00","正常","恢复"]])
+        self.assertEqual(state["显卡事件监测"],"监测中")
+        self.assertEqual(state["显卡超时次数"],2)
+        self.assertEqual(state["告警历史"][0][1],"显卡超时")
+        self.assertNotIn("sensitive-id", str(state))
+        with patch.object(self.g.time,"time",return_value=self.now+86401):
+            self.watch.poll()
+            self.assertEqual(self.watch.status([])["显卡超时次数"],0)
+
+    def test_partial_failure_recovers_without_losing_reports(self):
+        self.watch.results.put(("Application",self.now,None))
+        self.watch.results.put(("System",self.now,[(self.now-50,"4101",("utc","11"))]))
+        with self.assertLogs(level="WARNING"):
+            self.assertEqual(self.watch.poll(),1)
+        self.assertEqual(self.watch.status([])["显卡事件监测"],"读取不完整")
+        self.watch.results.put(("Application",self.now,[(self.now-6,"141","one"),(self.now-5,"141","two")]))
+        with self.assertLogs(level="WARNING"):
+            self.assertEqual(self.watch.poll(),2)
+        self.assertEqual(self.watch.status([])["显卡超时次数"],3)
+        self.assertEqual(self.watch.status([])["显卡事件监测"],"监测中")
+
+    def test_counter_failure_still_notifies_without_power_or_scheduling(self):
+        self.watch.results.put(("Application",self.now,[(self.now-1,"141","id")]))
+        with ExitStack() as stack:
+            def mock(owner, name, **kw):
+                return stack.enter_context(patch.object(owner, name, **kw))
+            mock(m.gpu_events,"Watcher",return_value=self.watch)
+            mock(self.watch,"close")
+            mock(m,"wait_for_stop",side_effect=[False,True])
+            mock(m.proc,"SetPriorityClass")
+            mock(m,"Counters",side_effect=OSError("合成故障"))
+            mock(m,"Recorder")
+            mock(m.telemetry,"Sensors")
+            mock(m,"reconcile")
+            mock(m.logging,"exception")
+            mock(m.logging,"warning")
+            power = mock(m.rescue,"request_restart")
+            aid = mock(m.rescue,"Rescue").return_value
+            tray = mock(m,"Tray").return_value
+            status = mock(m,"write_status")
+            m.monitor(None,[])
+            self.assertIn("141",tray.update.call_args.args[1])
+            self.assertEqual(status.call_args_list[1].kwargs["显卡超时次数"],1)
+            power.assert_not_called()
+            aid.update.assert_not_called()
+            self.watch.close.assert_called_once()
+
+
+class PressureTests(unittest.TestCase):
+    def test_monitor_pressure_then_pause(self):
+        row = m.Row("blender.exe", 11, 0, "20261226064654.421588-480", "blender -b sample.blend")
+        samples = {11:m.apps.Sample(row.name,row.timestamp(),0,100)}
+        with TemporaryDirectory() as folder, ExitStack() as stack:
+            def mock(owner, name, **kwargs):
+                return stack.enter_context(patch.object(owner, name, **kwargs))
+            stack.enter_context(patch.object(m, "DATA", Path(folder)))
+            mock(m, "wait_for_stop", side_effect=[False,False,False,True])
+            mock(m.proc, "SetPriorityClass")
+            mock(m, "Tray")
+            mock(m, "Notices")
+            mock(m.gpu_events, "read", return_value=[])
+            mock(m.win32com.client, "GetObject")
+            mock(m, "sample_processes", return_value={11:row})
+            mock(m, "responsiveness", return_value="未发现无响应")
+            mock(m.rescue, "remote_state", return_value="服务运行中")
+            mock(m.rescue, "setting", side_effect=[1,0])
+            aid = mock(m.rescue, "Rescue").return_value
+            aid.update.return_value = {}
+            mock(m.apps, "user_samples", return_value=samples)
+            mock(m.apps, "windows", return_value=(99,set()))
+            mock(m.apps, "read_preferences", return_value=m.apps.Preferences("无人值守"))
+            mock(m.telemetry, "Sensors").return_value.latest.return_value = {"hotspot":72, "board":120}
+            counters = mock(m, "Counters").return_value
+            counters.gpu_pids = {11:95}
+            counters.read.return_value = m.Load(40,95,12,99,10,95,8)
+            item = mock(m, "Adjustment").return_value
+            item.row, item.cpu, item.gpu, item.affinity = row, 32, 2, (65535,61440)
+            item.exited.return_value = False
+            state = mock(m, "write_status")
+            m.monitor(None, [])
+            first, paused = (call.kwargs for call in state.call_args_list[1:3])
+            self.assertEqual((first["Blender限核数"],first["显卡计算百分比"],first["显卡热点"]), (1,95,72))
+            self.assertEqual((paused["限核进程数"], paused["加急原因"]), (0,""))
+            self.assertFalse(aid.update.call_args_list[0].kwargs["active"])
+            item.restore.assert_called_once()
+            records = (Path(folder)/"故障前采样.jsonl").read_text(encoding="utf8")
+            self.assertNotIn("sample.blend", records)
+            self.assertEqual([json.loads(line)["限核"] for line in records.splitlines()], [1,0])
+
+    def test_pdh_separate_physical_engines(self):
+        usage = {"pid_1_luid_a_phys_0_eng_1_engtype_Compute 0": 60,
+                 "pid_2_luid_a_phys_0_eng_1_engtype_Compute 0": 30,
+                 "pid_3_luid_b_phys_0_eng_1_engtype_Compute 0": 80,
+                 "pid_1_luid_a_phys_0_eng_3_engtype_High Priority 3D": 55,
+                 "pid_5_luid_a_phys_0_eng_0_engtype_3D": 20,
+                 "pid_6_luid_a_phys_0_eng_5_engtype_Copy": 100}
+        self.assertEqual(m.gpu_usage(usage), (55, 90, {1:60, 2:30, 3:80, 5:20}))
+        self.assertEqual(m.gpu_usage({}), (None, None, None))
+
+    def test_surge_hysteresis_stale_and_disabled(self):
+        for field in [dict(free=1.5), dict(commit=90), dict(cpu=85, gpu=90), dict(hotspot=100)]:
+            load = replace(NORMAL, **field)
+            guard = m.Surge()
+            self.assertFalse(guard.update(load, 0, True))
+            self.assertFalse(guard.update(load, 20, True))
+            self.assertTrue(guard.update(load, 25, True))
+            for t in range(30, 90, 5):
+                self.assertTrue(guard.update(NORMAL, t, True))
+            self.assertFalse(guard.update(NORMAL, 90, True))
+            self.assertTrue(guard.update(replace(NORMAL, commit=97), 95, True))
+            self.assertFalse(guard.update(load, 100, False))
+            self.assertFalse(guard.update(load, 105, True))
+
+    def test_unattended_commit_boundary_selects_busy_jobs(self):
+        policy, app = m.Policy(), m.apps.Applications()
+        row = m.Row("7z.exe", 8, 0, "20261226064654.421588-480", "7z a out.7z input")
+        prefs = m.apps.Preferences("无人值守")
+        for t in range(0, 40, 5):
+            load = replace(NORMAL, commit=84.99 if t < 20 else 85)
+            active = policy.update(load, t, prefs.mode)
+            self.assertEqual(active, t >= 35)
+            self.assertEqual(bool(load.reasons()), t >= 20)
+            ticks = t * 300000 * (os.cpu_count() or 1)
+            app.observe(t, {8:m.apps.Sample(row.name, row.timestamp(), ticks, 0)}, {}, (99,set()))
+            self.assertEqual(bool(app.choose({8:row}, [], {}, load, active, prefs)), active)
+        self.assertFalse(replace(NORMAL, commit=89.99).surge())
+        self.assertEqual(replace(NORMAL, commit=90).surge(), "内存压力过高")
+
+    def test_archive_stagger_protection_order_and_release(self):
+        app = m.apps.Applications()
+        early = m.Row("7z.exe", 8, 0, "20261226064654.421588-480", "7z a -m0=lzma2 -mx=9 -mmt=8 a.7z in")
+        late = replace(early, name="7za.exe", pid=2, born="20261226064655.421588-480", cmd="7za u -MX7 b.7z in")
+        other = replace(late, name="7zz.exe", pid=6, cmd="7zz a -mmt=8 c.7z in")
+        def pick(rows, focus=99, extra=(), enabled=True, mode="无人值守", surge=False):
+            samples = {p.pid:m.apps.Sample(p.name, p.timestamp(), 0, p.ram) for p in rows}
+            app.observe(0, samples, {}, (focus,set()))
+            selected = app.choose({p.pid:p for p in rows}, [], {}, NORMAL, surge,
+                                  m.apps.Preferences(mode,extra), surge=surge, stagger=enabled)
+            return [p.pid for p,_ in selected]
+        self.assertEqual(pick([other,late,early]), [2,6])
+        self.assertEqual(pick([other,late]), [6])
+        self.assertEqual(pick([other]), [])
+        self.assertEqual(pick([late,early], focus=2), [8])
+        self.assertEqual(pick([late,early], extra=("7za.exe",)), [8])
+        self.assertEqual(pick([late,early], focus=0), [])
+        self.assertEqual(pick([late,early], enabled=False), [])
+        self.assertEqual(pick([late,early], mode="日常"), [])
+        self.assertEqual(pick([late,early], surge=True), [2,8])
+        self.assertEqual(app.followers, {(2,late.born)})
+        for cmd in ("7za x -mx=9", "7za t", "7za a -mx=5", "7za a -- -mx=9"):
+            self.assertEqual(pick([early,replace(late, cmd=cmd, pid=33)]), [])
+        plain = replace(late, cmd="7za a out.7z in", pid=40)
+        self.assertEqual(pick([early,replace(plain, ram=2**30)]), [40])
+        self.assertEqual(pick([early,plain]), [40])
+        self.assertEqual(pick([early,replace(plain, born="20261226064656.421588-480")]), [])
+
+    def test_archive_and_surge_masks_change_without_overwriting_user(self):
+        row = m.Row("7z.exe", 8, 0, "20261226064654.421588-480", "7z a -mx9 a.7z in")
+        item = object.__new__(m.Adjustment)
+        item.row, item.handle, item.is_gpu = row, Mock(), False
+        current = 65535
+        def apply(handle, mask):
+            nonlocal current
+            current = mask
+        with patch.object(m.proc, "GetProcessAffinityMask", side_effect=lambda _: (current,65535)), \
+                patch.object(m.proc, "SetProcessAffinityMask", side_effect=apply):
+            for surge, follower, expected in [(False,False,4), (True,False,2), (True,True,1),
+                                               (False,True,1), (True,False,2)]:
+                item.limit(True, surge=surge, follower=follower)
+                self.assertEqual(current.bit_count(), expected)
+            item.restore()
+            self.assertEqual(current, 65535)
+            current = 15
+            item.limit(True, follower=True)
+            self.assertEqual(current, 15)
+            current = 65535
+            item.limit(True, follower=True)
+            current = 63
+            item.limit(True, surge=True)
+            item.restore()
+            self.assertEqual(current, 63)
+
+    def test_only_headless_standalone_blender_can_opt_in(self):
+        p = m.Row("blender.exe", 7, 6, "20261226064654.421588-480", "blender -b scene.blend")
+        app = m.apps.Applications()
+        for cmd, focus, allow, expected in (
+                (p.cmd, (10,set()), True, True), (p.cmd, (7,set()), True, False),
+                (p.cmd, (10,{7}), True, False), (p.cmd, (0,set()), True, False),
+                (p.cmd, (10,set()), False, False), ("blender scene.blend -- -b", (10,set()), True, False)):
+            row = replace(p, cmd=cmd)
+            app.observe(0, {7:m.apps.Sample(p.name, p.timestamp(), 0, 100)}, {}, focus)
+            prefs = m.apps.Preferences(blender=allow)
+            result = app.choose({7:row}, [], {}, HOT, True, prefs, surge=True)
+            self.assertEqual(result, [(row, True)] if expected else [])
+            self.assertFalse(app.choose({7:row}, [], {}, HOT, False, prefs, surge=True))
+        app.observe(5, {7:m.apps.Sample(p.name, p.timestamp(), 0, 100)}, {}, (10,set()))
+        parent = replace(p, pid=6, parent=0, name="studio.exe")
+        prefs = m.apps.Preferences(extra=("studio.exe",))
+        self.assertFalse(app.choose({7:p,6:parent}, [], {}, HOT, True, prefs, surge=True))
+        with patch.object(m, "Adjustment") as adjust:
+            tracked = {}
+            m.reconcile(tracked, [(p,True)], surge=True)
+            adjust.assert_not_called()
+            m.reconcile(tracked, [(p,True)], surge=True, blender=True)
+            adjust.return_value.limit.assert_called_once_with(True, surge=True, follower=False)
+            adjust.return_value.exited.return_value = False
+            m.reconcile(tracked, [(p,True)])
+            adjust.return_value.restore.assert_called_once()
+
+    def test_first_sample_during_surge_and_safe_restore(self):
+        for cmd in ("node npm-cli.js ci", "node tsc.js --noEmit", "dotnet build"):
+            p = m.Row(cmd.split()[0]+".exe", 7, 6, "20261226064654.421588-480", cmd)
+            app = m.apps.Applications()
+            app.observe(0, {7:m.apps.Sample(p.name,p.timestamp(),0,100)}, {}, (10,set()))
+            self.assertEqual(app.choose({7:p}, [], {}, HOT, True, surge=True), [(p,False)])
+        row = m.snapshot(m.win32com.client.GetObject(r"winmgmts:\\.\root\cimv2"))[os.getpid()]
+        h = m.win32api.GetCurrentProcess()
+        before = (m.proc.GetProcessAffinityMask(h), m.proc.GetPriorityClass(h), m.gpu_priority(h))
+        tracked = {}
+        try:
+            m.reconcile(tracked, [(row,True)], surge=True)
+            if before[0][0] == before[0][1] and before[0][0].bit_count() >= 4:
+                self.assertLess(m.proc.GetProcessAffinityMask(h)[0], before[0][0])
+            m.reconcile(tracked, [(row,True)])
+            self.assertEqual(m.proc.GetProcessAffinityMask(h), before[0])
+        finally:
+            m.reconcile(tracked, [])
+        self.assertEqual((m.proc.GetProcessAffinityMask(h),m.proc.GetPriorityClass(h),m.gpu_priority(h)),before)
+
+    def test_settings_compatibility_and_sample_rotation(self):
+        with TemporaryDirectory() as d:
+            path = Path(d)/"schedule.json"
+            path.write_text('{"mode":"无人值守","extra":[]}', encoding="utf8")
+            self.assertTrue(m.apps.read_preferences(path).blender)
+            m.apps.save_preferences(path, "日常", [], False)
+            self.assertFalse(m.apps.read_preferences(path).blender)
+            with self.assertRaises(ValueError):
+                m.apps.save_preferences(path, "日常", [], 1)
+            file = Path(d)/"samples.jsonl"
+            rec = m.Recorder(file)
+            rec.file.maxBytes = 60
+            try:
+                for i in range(50):
+                    rec.append(dict(提交=i))
+                self.assertEqual(json.loads(file.read_text(encoding="utf8").splitlines()[-1])["提交"],49)
+                self.assertEqual(len(list(Path(d).glob("samples*"))), 3)
+            finally:
+                rec.close()
+
+    def test_queue_blocks_on_stale_or_high_samples(self):
+        now = m.datetime.now()
+        rows = [[(now-m.timedelta(seconds=t)).isoformat(),30,20,8,50] for t in (10,5,0)]
+        state = dict(状态="监控中", 风险等级="正常", 加急原因="", 大型压缩数=0, 采样记录=rows)
+        self.assertTrue(queue.ready(state, now))
+        self.assertFalse(queue.ready(state, now+m.timedelta(seconds=11)))
+        for change in [dict(状态="已停止"), dict(加急原因="高负载"), dict(异常="失败"), dict(显卡热点=99),
+                       dict(大型压缩数=1), dict(大型压缩数=None)]:
+            self.assertFalse(queue.ready(dict(state,**change), now))
+        rows[0][-1] = 94
+        self.assertFalse(queue.ready(state, now))
+
+
 class ModeTests(unittest.TestCase):
     def test_modes_separate_from_warnings_and_cooldown(self):
         policy, alert = m.Policy(), m.Policy()
         for t in range(0, 100, 5):
-            self.assertFalse(policy.update(replace(HOT, cpu=100), t, "无人值守"))
+            self.assertEqual(policy.update(replace(HOT, cpu=100), t, "无人值守"), t >= 15)
             alert.update(HOT, t)
         self.assertTrue(alert.active)
         for t in (100,105,110,115):
             active = policy.update(replace(HOT, free=1.9), t, "无人值守")
         self.assertTrue(active)
         for t in range(120,185,5):
-            active = policy.update(HOT, t, "无人值守")
+            active = policy.update(NORMAL, t, "无人值守")
         self.assertFalse(active)
         for t in (185,190,195,200):
             active = policy.update(replace(NORMAL, commit=92), t, "无人值守")
@@ -579,7 +1042,8 @@ class RescueTests(unittest.TestCase):
     def setUp(self):
         self.r = m.rescue
         for name, value in [("recover_uu", "已请求启动服务"), ("enabled", True), ("cooldown", False),
-                            ("remember", None), ("task_guard", ""), ("request_restart", "模拟成功")]:
+                            ("remember", None), ("task_guard", ""), ("request_restart", "模拟成功"),
+                            ("aggressive", False), ("session_guard", "")]:
             p = patch.object(self.r, name, return_value=value)
             setattr(self, name, p.start())
             self.addCleanup(p.stop)
@@ -602,6 +1066,31 @@ class RescueTests(unittest.TestCase):
             state = self.step(t, **changes)
         return state
 
+    def test_disabled_replay_and_sustained_pressure_never_request_restart(self):
+        self.enabled.return_value = False
+        self.aggressive.return_value = True
+        notices = m.Notices()
+        surge = m.Surge()
+        alerts = []
+        # 上次两路压缩时实测的提交量，此后再模拟超过冷却期的持续极危。
+        with patch.object(m.logging, "log"):
+            for i, value in enumerate([87.2,98.2,98.3,98.7,98.1,98.2,98.1] + [99]*100):
+                self.cooldown.return_value = i < 8
+                t = i*5
+                load = replace(NORMAL,commit=value)
+                state = self.step(t, commit=value, critical=load.restart_cause(False))
+                self.assertFalse(state["自动重启"] or state["激进重启"] or state["重启冷却"])
+                self.assertIsNone(state["重启倒计时"])
+                self.assertEqual(state["重启保护"], "已停用应急重启")
+                state.update(风险等级="正常", 建议人工复核=False, 加急原因=surge.update(load,t,True), 限核进程数=2)
+                if message := notices.update(state,load,"",t,2,1,"测试"):
+                    alerts.append(message)
+        self.assertEqual(len(alerts),1)
+        self.assertIn("加急降载",alerts[0])
+        self.assertIn("提交 98%",alerts[0])
+        self.request_restart.assert_not_called()
+        self.remember.assert_not_called()
+
     def test_long_emergency_only_once(self):
         state = self.advance(360)
         self.recover_uu.assert_called_once()
@@ -610,6 +1099,159 @@ class RescueTests(unittest.TestCase):
         for t in range(365, 900, 5):
             self.step(t)
         self.request_restart.assert_called_once()
+
+    def test_aggressive_conditions(self):
+        self.assertFalse(m.Load(100, 100, 8, 97.9).restart_cause(False))
+        self.assertFalse(NORMAL.restart_cause(True))
+        self.assertTrue(m.Load(10, 10, 8, 98).restart_cause(False))
+        self.assertTrue(m.Load(10, 10, 1, 95).restart_cause(False))
+        self.assertTrue(HOT.restart_cause(True))
+
+    def prepare_fast(self):
+        self.aggressive.return_value = True
+        self.sample = self.final = self.r.Reading(True, True, False, 8, "服务运行中", False,
+                                                  self.r.MEMORY_CAUSE, 96)
+        self.task_guard.return_value = "有未保存的应用"
+
+    def test_aggressive_skips_jobs_and_uu_but_rechecks(self):
+        self.prepare_fast()
+        self.assertIsNone(self.advance(10)["重启倒计时"])
+        self.assertEqual(self.step(15)["重启倒计时"], 10)
+        self.assertEqual(self.step(20, jobs=15)["重启倒计时"], 5)
+        self.request_restart.assert_not_called()
+        for t in range(25, 100, 5):
+            self.step(t, jobs=20)
+        self.request_restart.assert_called_once_with(fast=True)
+        self.task_guard.assert_not_called()
+        self.recover_uu.assert_not_called()
+
+    def test_fast_cancel_before_request(self):
+        for reason in ("cool","gap","changed","missing","disabled","policy","session","stop","lock","final","error"):
+            self.prepare_fast()
+            self.session_guard.return_value = ""
+            self.stopping = False
+            self.enabled.return_value = True
+            self.cooldown.return_value = False
+            self.aid = self.r.Rescue()
+            self.assertEqual(self.advance(20)["重启倒计时"], 5)
+            self.stopping = reason == "stop"
+            self.aggressive.return_value = reason != "policy"
+            self.enabled.return_value = reason != "disabled"
+            self.cooldown.return_value = reason == "lock"
+            if reason == "final":
+                self.final = replace(self.sample, critical="")
+            if reason == "error":
+                self.final = replace(self.sample, complete=False)
+            if reason == "session":
+                self.session_guard.return_value = "有其他登录会话"
+            cause = {"cool":"", "changed":"另一原因"}.get(reason,self.sample.critical)
+            state = self.step(35 if reason == "gap" else 25, complete=reason!="missing", critical=cause)
+            self.assertIsNone(state["重启倒计时"], reason)
+            self.request_restart.assert_not_called()
+
+    def pressure_step(self, t, commit, *, final=None, complete=True):
+        def reading(value):
+            load = replace(NORMAL, commit=value)
+            return replace(self.sample, commit=value, complete=complete, critical=load.restart_cause(False))
+        self.final = reading(commit if final is None else final)
+        with patch.object(self.r.time, "monotonic", return_value=t):
+            return self.aid.update(t, reading(commit), active=False, pressure=False, rows={},
+                                   check=lambda: (self.final, {}), stop=lambda: self.stopping)
+
+    def test_discontinuous_commit_seconds_and_ten_second_grace(self):
+        self.prepare_fast()
+        for t, value in enumerate([97, 97.8, 96, 96, 97.5, 97]):
+            self.assertIsNone(self.pressure_step(t*5, value)["重启倒计时"])
+        state = self.pressure_step(30, 97)
+        self.assertEqual((state["提交高压秒数"], state["重启倒计时"]), (20, 10))
+        self.assertEqual(self.pressure_step(35, 96)["重启倒计时"], 5)
+        self.request_restart.assert_not_called()
+        self.pressure_step(40, 95)
+        self.request_restart.assert_called_once_with(fast=True)
+
+    def test_independent_peaks_and_recovery(self):
+        self.prepare_fast()
+        for t in (0, 5, 10):
+            state = self.pressure_step(t, 98)
+            self.assertEqual(state["提交峰值次数"], 1)
+            self.assertIsNone(state["重启倒计时"])
+        self.pressure_step(15, 96)
+        state = self.pressure_step(20, 99)
+        self.assertEqual((state["提交峰值次数"], state["重启倒计时"]), (2, 10))
+        self.assertIsNone(self.pressure_step(25, 94.99)["重启倒计时"])
+        self.assertEqual(self.pressure_step(30, 98)["提交峰值次数"], 1)
+        self.request_restart.assert_not_called()
+
+    def test_second_peak_allows_dip_but_rechecks_fresh_data(self):
+        self.prepare_fast()
+        self.pressure_step(0, 98)
+        self.pressure_step(5, 97)
+        self.assertEqual(self.pressure_step(10, 98)["重启倒计时"], 10)
+        self.assertEqual(self.pressure_step(15, 96)["重启倒计时"], 5)
+        state = self.pressure_step(20, 96, final=92)
+        self.assertEqual(state["重启保护"], "最终核查未通过")
+        self.assertIsNone(self.pressure_step(25, 99)["重启倒计时"])
+        self.request_restart.assert_not_called()
+
+    def test_peak_window_expiry_and_clipped_intervals(self):
+        self.prepare_fast()
+        self.pressure_step(0, 98)
+        self.pressure_step(6, 97)
+        for t in range(11, 62, 5):
+            state = self.pressure_step(t, 94)
+        self.assertEqual(state["提交高压秒数"], 10)
+        for t in range(66, 300, 5):
+            self.pressure_step(t, 94)
+        self.assertEqual(self.pressure_step(300, 98)["提交峰值次数"], 1)
+        self.request_restart.assert_not_called()
+
+    def test_cumulative_window_resets_on_missing_data_or_policy_change(self):
+        self.prepare_fast()
+        self.pressure_step(0, 98)
+        self.pressure_step(5, 97, complete=False)
+        self.assertEqual(self.pressure_step(10, 98)["提交峰值次数"], 1)
+        self.assertEqual(self.pressure_step(20, 98)["提交高压秒数"], 0)
+        self.aggressive.return_value = False
+        self.assertEqual(self.pressure_step(25, 99)["提交峰值次数"], 0)
+        self.aggressive.return_value = True
+        self.assertIsNone(self.pressure_step(30, 99)["重启倒计时"])
+        self.request_restart.assert_not_called()
+
+    def test_cumulative_does_not_restart_an_existing_countdown(self):
+        self.prepare_fast()
+        for t in (0, 5, 10, 15):
+            state = self.pressure_step(t, 99)
+        self.assertEqual(state["重启倒计时"], 10)
+        self.assertEqual(self.pressure_step(20, 98)["重启倒计时"], 5)
+        self.pressure_step(25, 97)
+        self.request_restart.assert_called_once_with(fast=True)
+
+    def test_peak_trigger_requires_fresh_authorization_and_complete_readings(self):
+        for block in ("disabled", "session", "stop", "lock", "missing", "gap", "policy"):
+            self.aid = self.r.Rescue()
+            self.prepare_fast()
+            self.enabled.return_value = True
+            self.cooldown.return_value = False
+            self.session_guard.return_value = ""
+            self.stopping = False
+            for t, commit in enumerate([99,97,98,96]):
+                state = self.pressure_step(5*t,commit)
+            self.assertEqual(state["重启倒计时"], 5)
+            self.stopping = block == "stop"
+            self.enabled.return_value = block != "disabled"
+            self.aggressive.return_value = block != "policy"
+            self.cooldown.return_value = block == "lock"
+            if block == "session":
+                self.session_guard.return_value = "有其他登录会话"
+            state = self.pressure_step(30 if block == "gap" else 20, 96, complete=block!="missing")
+            self.assertIsNone(state["重启倒计时"], block)
+            self.request_restart.assert_not_called()
+
+    def test_two_peaks_then_normal_restart_request(self):
+        self.prepare_fast()
+        for t, commit in enumerate([99, 97, 98, 96, 96]):
+            self.pressure_step(5*t,commit)
+        self.request_restart.assert_called_once_with(fast=True)
 
     def test_only_monitor_when_condition_missing(self):
         for case in [dict(complete=False), dict(severe=False), dict(stalled=False),
@@ -665,6 +1307,18 @@ class RescueTests(unittest.TestCase):
 
 
 class RequestSafetyTests(unittest.TestCase):
+    def test_aggressive_windows_request_stays_non_forced(self):
+        store = {"Enabled":1,"Aggressive":1}
+        with patch.object(m.rescue, "setting", side_effect=store.get), \
+                patch.object(m.rescue, "remember", side_effect=store.__setitem__), \
+                patch.object(m.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertEqual(m.rescue.request_restart(), "已拦截")
+            self.assertEqual(m.rescue.request_restart(fast=True), "已申请正常重启")
+            self.assertEqual(run.call_args.args[0][1:], ["/r","/t","0"])
+            self.assertEqual(m.rescue.request_restart(fast=True), "已拦截")
+            run.assert_called_once()
+
     def test_missing_permission_prevents_request(self):
         with patch.object(m.rescue, "setting", side_effect=lambda k, default: default), \
                 patch.object(m.rescue, "remember") as save, patch.object(m.subprocess, "run") as run:
@@ -697,7 +1351,7 @@ class RequestSafetyTests(unittest.TestCase):
             sessions.return_value = [{"SessionId": 1}, {"SessionId": 2}]
             self.assertEqual(r.task_guard(rows), "有其他登录会话")
             sessions.side_effect = OSError
-            self.assertEqual(r.task_guard(rows), "无法核实任务")
+            self.assertEqual(r.task_guard(rows), "无法核实登录会话")
 
     def test_windows_command_is_not_forced(self):
         store = {"Enabled": 1}

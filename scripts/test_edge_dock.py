@@ -91,7 +91,7 @@ class EdgeTests(unittest.TestCase):
     def test_idle_skips_mouse_and_preview_keeps_pointer_responsive(self):
         panel = SimpleNamespace(state="hidden", slide=None, drag=None, blocked=False, hover=0,
                                 _fullscreen=Mock(return_value=False), _paint=Mock(), tab=1, hwnd=2,
-                                last_paint=("drawn",), paint_at=1.5, clicked=0, departure=0, _return=Mock())
+                                last_paint=("drawn",), paint_at=1.5, departure=0, _return=Mock())
         with patch.object(dock.gui, "GetCursorPos", return_value=(200, 200)) as cursor, \
                 patch.object(dock.gui, "GetWindowRect", return_value=(0, 0, 100, 100)):
             dock.EdgeDock._update(panel, 1)
@@ -106,7 +106,18 @@ class EdgeTests(unittest.TestCase):
             self.assertEqual(panel.departure, 1.04)
             dock.EdgeDock._update(panel, 1.65)
             panel._paint.assert_called_once()
-            panel._return.assert_called_once()
+            panel._return.assert_called_once_with(automatic=True)
+
+    def test_activation_keeps_preview_even_during_slide(self):
+        panel = SimpleNamespace(state="peek", open=Mock(), double_click_until=0)
+        for panel.slide in (True, None):
+            dock.EdgeDock.message(panel, dock.con.WM_ACTIVATE, dock.con.WA_CLICKACTIVE, 0)
+            panel.open.assert_not_called()
+            self.assertEqual(panel.double_click_until, 0)
+        for command in (dock.con.SC_MINIMIZE, dock.con.SC_MAXIMIZE):
+            dock.EdgeDock.message(panel, dock.con.WM_SYSCOMMAND, command, 0)
+            panel.open.assert_called_once_with(focus=False)
+            panel.open.reset_mock()
 
     def test_local_preferences(self):
         with tempfile.TemporaryDirectory() as folder:

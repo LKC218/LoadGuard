@@ -10,7 +10,7 @@ import time
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_panel_restore import app, check_frame, reading, t3_sessions, wait_for
+from check_panel_restore import app, check_frame, check_memory_target, check_opaque_background, reading, t3_sessions, wait_for
 from edge_dock import read_location
 
 
@@ -52,6 +52,8 @@ def exercise(window, dock, pointer):
     wait_for(lambda: js("$('windowPin').ariaPressed==='true'"))
     origin = gui.GetWindowRect(hwnd)
     collapse()
+    time.sleep(3.3)
+    check_memory_target(window, "Low")
     assert dock.last_paint[-2] == (0, 1, True, False)
     foreground = gui.GetForegroundWindow()
     point_at_tab()
@@ -63,16 +65,13 @@ def exercise(window, dock, pointer):
     x, y, r, b = gui.GetWindowRect(hwnd)
     assert (r - x, b - y) == (origin[2] - origin[0], origin[3] - origin[1])
     check_frame(hwnd)
-    if not js("""(()=>{
-        const surface=getComputedStyle(document.body,'::before');
-        return surface.content==='none' || Math.abs(parseFloat(surface.width)-innerWidth)<1;
-    })()"""):
-        raise AssertionError("贴边预览的玻璃背景没有覆盖滚动槽")
+    check_memory_target(window, "Normal")
+    check_opaque_background(window)
     # 在同一 UI 帧模拟鼠标半途返回，避免测试线程的调度延迟影响判断。
     positions = []
 
     def reenter():
-        dock._return()
+        dock._return(automatic=True)
         if dock.slide:
             halfway = dock.slide.started + dock.slide.duration / 2
             dock._step(halfway)
@@ -88,6 +87,12 @@ def exercise(window, dock, pointer):
     wait_for(lambda: dock.state == "peek" and not dock.slide and js("!paused"))
     assert gui.GetWindowRect(hwnd) == (x, y, r, b)
     assert gui.GetForegroundWindow() == foreground
+    # 点击预览会激活窗口。切页后仍应在移出时自动收回，保留原有图钉选择。
+    pointer[0] = ((x + r) // 2, (y + b) // 2)
+    gui.SendMessage(hwnd, con.WM_ACTIVATE, con.WA_CLICKACTIVE, 0)
+    js("$('go-home').click();$('go-sessions').click()")
+    assert dock.state == "peek" and dock.timer.Enabled and gui.IsWindowVisible(dock.tab)
+    assert js("page==='sessions' && $('windowPin').ariaPressed==='true'")
     pointer[0] = (left + 50, top + 50)
     time.sleep(.25)
     assert dock.state == "peek"
@@ -146,7 +151,7 @@ def exercise(window, dock, pointer):
         assert gui.GetWindowRect(hwnd) == origin
 
     js("$('windowMax').click()")
-    wait_for(lambda: js("$('windowMax').title==='向下还原'"))
+    wait_for(lambda: js("$('windowMax').dataset.hint==='向下还原'"))
     collapse()
     point_at_tab()
     click()
@@ -155,11 +160,46 @@ def exercise(window, dock, pointer):
     assert gui.GetWindowPlacement(hwnd)[1] == con.SW_SHOWMAXIMIZED
     js("$('windowMax').click()")
     wait_for(lambda: gui.GetWindowRect(hwnd) == origin)
+    js("$('windowPin').click()")
+    wait_for(lambda: js("$('windowPin').ariaPressed==='false'"))
     collapse()
     point_at_tab()
     click()
+    wait_for(lambda: dock.state == "peek" and not dock.slide and js("!paused"))
+    time.sleep(gui.GetDoubleClickTime() / 1000 + .1)
+    assert dock.state == "peek" and gui.IsWindowVisible(dock.tab)
+    x, y, r, b = gui.GetWindowRect(hwnd)
+    pointer[0] = ((x + r) // 2, (y + b) // 2)
+    gui.SendMessage(hwnd, con.WM_ACTIVATE, con.WA_CLICKACTIVE, 0)
+    assert not gui.GetWindowLong(hwnd, con.GWL_EXSTYLE) & con.WS_EX_TOPMOST
+    # 跳转失败可以原地重试。成功后即使鼠标还在会话上，也应只剩边条。
+    with patch.object(app.os, "startfile", side_effect=OSError):
+        js("document.querySelector('#sessionList .session-link').click()")
+        wait_for(lambda: js("!!$('sessionAction').textContent"))
+    assert dock.state == "peek"
+    js("$('sessionView').children[2].click()")
+    wait_for(lambda: js("$('studioFloor').querySelector('canvas')?.width > 0"))
+    js("$('studioWait').click()")
+    assert js("!$('studioDetail').hidden && $('studioTitle').textContent==='模拟会话'")
+    assert not app.os.startfile.called and dock.state == "peek"
+    js("$('studioOpen').click()")
+    wait_for(hidden)
+    wait_for(lambda: js("paused && !$('studioFloor').querySelector('canvas').width"))
+    app.os.startfile.assert_called_with("t3code://threads/local-test/example")
+    assert gui.IsWindowVisible(dock.tab)
+    point_at_tab()
+    send(con.WM_MOUSEMOVE)
+    wait_for(lambda: dock.state == "peek" and not dock.slide and js("!paused"))
+    wait_for(lambda: js("$('studioFloor').querySelector('canvas').width>0"))
+    collapse()
+    send(con.WM_RBUTTONUP)
     wait_for(opened)
     assert not gui.IsWindowVisible(dock.tab) and not dock.timer.Enabled
+    assert gui.GetWindowRect(hwnd) == origin
+    # 普通窗口跳转后仍应保持展开。
+    js("sessionRequest('open_session','test').then(()=>window.jumpDone=true)")
+    wait_for(lambda: js("window.jumpDone===true"))
+    assert app.os.startfile.call_count == 2 and opened()
     pointer[0] = (left + 50, top + 50)
     collapse()  # 窗口关闭时同时销毁边条。
     return dock.tab
@@ -190,15 +230,17 @@ def main():
             patch.object(app, "ROOT", Path(tmp)), patch.object(app, "STATUS", Path(tmp) / "status.json"), \
             patch.object(app, "PANEL_TITLE", "LoadGuard · 贴边测试"), patch.object(app, "prepare_panel", capture), \
             patch.object(app.DesktopPanel, "read_status", lambda self, since=None: reading()), \
-            patch.object(app.DesktopPanel, "save_schedule", lambda self, mode, extra: {"error": "只读测试"}), \
+            patch.object(app.DesktopPanel, "save_schedule", lambda self, mode, extra, blender=True: {"error": "只读测试"}), \
             patch.object(t3_sessions, "read_runs", side_effect=lambda *_: [task.copy()]), \
             patch.object(app.gui, "GetCursorPos", side_effect=lambda: pointer[0]), \
             patch.object(app.gui, "FlashWindowEx"), patch.object(app.os, "startfile"):
+        tracker.data = Path(tmp)
+        (tracker.data / "environment-id").write_text("local-test", encoding="utf-8")
         app.show_panel(check, tracker)
     if errors:
         raise errors[0]
     assert not app.gui.IsWindow(tabs[0])
-    print("贴边、预览焦点、会话与危险提示、全屏避让、位置记忆、置顶、唤回和最大化还原检查通过。")
+    print("贴边、预览焦点、会话跳转与收回、危险提示、全屏避让、位置记忆、置顶、唤回和最大化还原检查通过。")
 
 
 if __name__ == "__main__":
